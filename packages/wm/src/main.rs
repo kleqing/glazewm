@@ -20,17 +20,23 @@ use tracing_subscriber::{
   fmt::{self, writer::MakeWriterExt},
   layer::SubscriberExt,
 };
-use wm_common::{AppCommand, InvokeCommand, Verbosity, WmEvent};
+use wm_common::{
+  AppCommand, InvokeCommand, MatchType, Verbosity, WmEvent,
+};
 #[cfg(target_os = "macos")]
 use wm_platform::DispatcherExtMacOs;
+#[cfg(target_os = "windows")]
+use wm_platform::NativeWindowWindowsExt;
 use wm_platform::{
   Dispatcher, DisplayListener, EventLoop, KeybindingListener,
-  MouseEventKind, MouseListener, PlatformEvent, SingleInstance,
-  WindowListener,
+  MouseEventKind, MouseListener, NativeWindow, PlatformEvent,
+  SingleInstance, WindowEvent, WindowId, WindowListener,
 };
 
 use crate::{
-  ipc_server::IpcServer, sys_tray::SystemTray, user_config::UserConfig,
+  ipc_server::IpcServer,
+  sys_tray::{ExclusiveAppsMenuConfig, SystemTray},
+  user_config::UserConfig,
   wm::WindowManager,
 };
 
@@ -125,6 +131,7 @@ async fn start_wm(
 
   // Add application icon to system tray.
   let mut tray = SystemTray::new(&config.path, dispatcher.clone())?;
+  update_exclusive_apps_menu_config(&tray, &config);
 
   let mut wm = WindowManager::new(&mut config, dispatcher.clone())?;
 
@@ -161,13 +168,26 @@ async fn start_wm(
     },
     dispatcher,
   )?;
+  let mut exclusive_apps_enabled =
+    config.value.general.exclusive_apps.enabled;
+  let mut foreground_window_status = ForegroundWindowStatus::from_window(
+    dispatcher.focused_window().ok(),
+    &config,
+  );
   let mut keybinding_listener = KeybindingListener::new(
     &config
       .active_keybinding_configs(&[], false)
       .flat_map(|kb| kb.bindings)
       .collect::<Vec<_>>(),
+    &config.exclusive_apps_toggle_bindings(),
     dispatcher,
   )?;
+  update_exclusive_apps_state(
+    &keybinding_listener,
+    &tray,
+    exclusive_apps_enabled,
+    &foreground_window_status,
+  );
 
   // Run user's startup commands.
   if let Err(err) = wm.process_commands(
@@ -204,6 +224,29 @@ async fn start_wm(
       },
       Some(event) = window_listener.next_event() => {
         tracing::debug!("Received window event: {:?}", event);
+        let focused_window = match &event {
+          WindowEvent::Focused { window, .. } => Some(window),
+          WindowEvent::TitleChanged { window, .. }
+            if foreground_window_status.window_id == Some(window.id()) =>
+          {
+            Some(window)
+          }
+          _ => None,
+        };
+
+        if let Some(window) = focused_window {
+          foreground_window_status = ForegroundWindowStatus::from_window(
+            Some(window.clone()),
+            &config,
+          );
+          update_exclusive_apps_state(
+            &keybinding_listener,
+            &tray,
+            exclusive_apps_enabled,
+            &foreground_window_status,
+          );
+        }
+
         wm.process_event(PlatformEvent::Window(event), &mut config)
       },
       Some(()) = display_listener.next_event() => {
@@ -212,7 +255,18 @@ async fn start_wm(
       },
       Some(event) = keybinding_listener.next_event() => {
         tracing::debug!("Received keyboard event: {:?}", event);
-        wm.process_event(PlatformEvent::Keybinding(event), &mut config)
+        if event.is_exclusive_apps_toggle {
+          exclusive_apps_enabled = !exclusive_apps_enabled;
+          update_exclusive_apps_state(
+            &keybinding_listener,
+            &tray,
+            exclusive_apps_enabled,
+            &foreground_window_status,
+          );
+          Ok(())
+        } else {
+          wm.process_event(PlatformEvent::Keybinding(event), &mut config)
+        }
       }
       _ = cleanup_interval.tick() => {
         if wm.state.is_paused {
@@ -260,6 +314,25 @@ async fn start_wm(
               .active_keybinding_configs(&wm.state.binding_modes, false)
               .flat_map(|kb| kb.bindings)
               .collect::<Vec<_>>(),
+            &config.exclusive_apps_toggle_bindings(),
+          );
+
+          if matches!(wm_event, WmEvent::UserConfigChanged { .. }) {
+            exclusive_apps_enabled =
+              config.value.general.exclusive_apps.enabled;
+            foreground_window_status =
+              ForegroundWindowStatus::from_window(
+                foreground_window_status.window.clone(),
+                &config,
+              );
+            update_exclusive_apps_menu_config(&tray, &config);
+          }
+
+          update_exclusive_apps_state(
+            &keybinding_listener,
+            &tray,
+            exclusive_apps_enabled,
+            &foreground_window_status,
           );
 
           mouse_listener.set_enabled_events(
@@ -284,6 +357,16 @@ async fn start_wm(
           &mut config,
         ).map(|_| ())
       },
+      Some(()) = tray.exclusive_apps_toggle_rx.recv() => {
+        exclusive_apps_enabled = !exclusive_apps_enabled;
+        update_exclusive_apps_state(
+          &keybinding_listener,
+          &tray,
+          exclusive_apps_enabled,
+          &foreground_window_status,
+        );
+        Ok(())
+      },
     };
 
     if let Err(err) = res {
@@ -296,6 +379,131 @@ async fn start_wm(
   wm.cleanup(&mut config, &mut ipc_server);
 
   Ok(())
+}
+
+#[derive(Clone, Default)]
+struct ForegroundWindowStatus {
+  window: Option<NativeWindow>,
+  window_id: Option<WindowId>,
+  matches_exclusive_app: bool,
+}
+
+impl ForegroundWindowStatus {
+  /// Reads the foreground window and resolves its matching app rule.
+  fn from_window(
+    window: Option<NativeWindow>,
+    config: &UserConfig,
+  ) -> Self {
+    let Some(native_window) = window else {
+      return ForegroundWindowStatus::default();
+    };
+
+    let process_name = match native_window.process_name() {
+      Ok(process_name) => Some(process_name),
+      Err(err) => {
+        tracing::debug!("Failed to get foreground process name: {err}");
+        None
+      }
+    };
+    let window_title = native_window.title().ok();
+
+    #[cfg(target_os = "windows")]
+    let native_class_name = match native_window.class_name() {
+      Ok(class_name) => Some(class_name),
+      Err(err) => {
+        tracing::debug!("Failed to get foreground window class: {err}");
+        None
+      }
+    };
+
+    #[cfg(target_os = "windows")]
+    let matching_class_name = native_class_name.as_deref();
+    #[cfg(not(target_os = "windows"))]
+    let matching_class_name = None;
+
+    let matches_exclusive_app = config
+      .matching_exclusive_app(
+        process_name.as_deref(),
+        matching_class_name,
+        window_title.as_deref(),
+      )
+      .is_some();
+
+    ForegroundWindowStatus {
+      window_id: Some(native_window.id()),
+      window: Some(native_window),
+      matches_exclusive_app,
+    }
+  }
+}
+
+/// Updates keyboard filtering and the tray's enabled indicator.
+fn update_exclusive_apps_state(
+  keybinding_listener: &KeybindingListener,
+  tray: &SystemTray,
+  enabled: bool,
+  foreground_window_status: &ForegroundWindowStatus,
+) {
+  keybinding_listener.set_exclusive_apps_active(
+    enabled && foreground_window_status.matches_exclusive_app,
+  );
+
+  if let Err(err) = tray.update_exclusive_apps_status(enabled) {
+    tracing::warn!("Failed to update exclusive-app tray status: {err}");
+  }
+}
+
+/// Rebuilds the tray's selector groups from configured exclusive-app
+/// rules.
+fn update_exclusive_apps_menu_config(
+  tray: &SystemTray,
+  config: &UserConfig,
+) {
+  let mut menu_config = ExclusiveAppsMenuConfig::default();
+
+  for rule in &config.value.general.exclusive_apps.apps {
+    let display_name = rule
+      .display_name
+      .as_deref()
+      .filter(|name| !name.trim().is_empty());
+
+    if let Some(match_type) = &rule.window_process {
+      menu_config.process.push(
+        display_name
+          .unwrap_or_else(|| match_type_value(match_type))
+          .to_string(),
+      );
+    }
+    if let Some(match_type) = &rule.window_class {
+      menu_config.class.push(
+        display_name
+          .unwrap_or_else(|| match_type_value(match_type))
+          .to_string(),
+      );
+    }
+    if let Some(match_type) = &rule.window_title {
+      menu_config.title.push(
+        display_name
+          .unwrap_or_else(|| match_type_value(match_type))
+          .to_string(),
+      );
+    }
+  }
+
+  if let Err(err) = tray.update_exclusive_apps_config(&menu_config) {
+    tracing::warn!("Failed to update exclusive-app config in tray: {err}");
+  }
+}
+
+/// Returns the configured value of a window match selector.
+fn match_type_value(match_type: &MatchType) -> &str {
+  match match_type {
+    MatchType::Equals { equals } => equals,
+    MatchType::Includes { includes } => includes,
+    MatchType::Regex { regex } => regex,
+    MatchType::NotEquals { not_equals } => not_equals,
+    MatchType::NotRegex { not_regex } => not_regex,
+  }
 }
 
 /// Initialize logging with the specified verbosity level.

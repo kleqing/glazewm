@@ -2,8 +2,9 @@ use std::{collections::HashMap, env, fs, path::PathBuf};
 
 use anyhow::{Context, Result};
 use wm_common::{
-  InvokeCommand, KeybindingConfig, MatchType, ParsedConfig,
-  WindowMatchConfig, WindowRuleConfig, WindowRuleEvent, WorkspaceConfig,
+  ExclusiveAppConfig, InvokeCommand, KeybindingConfig, MatchType,
+  ParsedConfig, WindowMatchConfig, WindowRuleConfig, WindowRuleEvent,
+  WorkspaceConfig,
 };
 
 use crate::{
@@ -73,8 +74,28 @@ impl UserConfig {
     // TODO: Improve error formatting of serde_yaml errors. Something
     // similar to https://github.com/AlexanderThaller/format_serde_error
     let config_value = serde_yaml::from_str(&config_str)?;
+    Self::validate_exclusive_apps(&config_value)?;
 
     Ok((config_value, config_str))
+  }
+
+  /// Validates application exclusion rules and their toggle bindings.
+  fn validate_exclusive_apps(config: &ParsedConfig) -> anyhow::Result<()> {
+    let exclusive_apps = &config.general.exclusive_apps;
+
+    for (index, app) in exclusive_apps.apps.iter().enumerate() {
+      if app.window_process.is_none()
+        && app.window_class.is_none()
+        && app.window_title.is_none()
+      {
+        anyhow::bail!(
+          "Application match rule {} must define at least one of `window_process`, `window_class`, or `window_title`.",
+          index + 1
+        );
+      }
+    }
+
+    Ok(())
   }
 
   /// Initializes a new config file from the sample config resource.
@@ -83,7 +104,7 @@ impl UserConfig {
       config_path.parent().context("Invalid config path.")?;
 
     fs::create_dir_all(parent_dir).with_context(|| {
-      format!("Unable to create directory {}.", &config_path.display())
+      format!("Unable to create directory {}.", config_path.display())
     })?;
 
     fs::write(config_path, SAMPLE_CONFIG).with_context(|| {
@@ -284,6 +305,25 @@ impl UserConfig {
     pending_window_rules
   }
 
+  /// Finds the first exclusive-app rule that matches a window.
+  pub fn matching_exclusive_app(
+    &self,
+    process_name: Option<&str>,
+    class_name: Option<&str>,
+    window_title: Option<&str>,
+  ) -> Option<usize> {
+    self.value.general.exclusive_apps.apps.iter().position(
+      |match_config| {
+        matches_window_config(
+          match_config,
+          process_name,
+          class_name,
+          window_title,
+        )
+      },
+    )
+  }
+
   pub fn inactive_workspace_configs(
     &self,
     active_workspaces: &[Workspace],
@@ -316,6 +356,47 @@ impl UserConfig {
           monitor.index() == *monitor_index as usize
         })
     })
+  }
+
+  /// Gets exclusive-app toggle bindings that do not conflict with regular
+  /// keybindings.
+  pub fn exclusive_apps_toggle_bindings(
+    &self,
+  ) -> Vec<wm_platform::Keybinding> {
+    let regular_keybindings = self
+      .value
+      .keybindings
+      .iter()
+      .chain(
+        self
+          .value
+          .binding_modes
+          .iter()
+          .flat_map(|mode| &mode.keybindings),
+      )
+      .collect::<Vec<_>>();
+
+    self
+      .value
+      .general
+      .exclusive_apps
+      .bindings
+      .iter()
+      .filter(|toggle_binding| {
+        let conflicts = regular_keybindings.iter().any(|binding| {
+          binding.bindings.contains(toggle_binding)
+        });
+
+        if conflicts {
+          tracing::warn!(
+            "Exclusive-app toggle binding conflicts with a keybinding; use the tray to toggle exclusive apps."
+          );
+        }
+
+        !conflicts
+      })
+      .cloned()
+      .collect()
   }
 
   /// Gets the first inactive workspace config, prioritizing configs that
@@ -377,4 +458,38 @@ impl UserConfig {
       }
     })
   }
+}
+
+/// Matches the process, class, and title fields of an app rule.
+fn matches_window_config(
+  match_config: &ExclusiveAppConfig,
+  process_name: Option<&str>,
+  class_name: Option<&str>,
+  window_title: Option<&str>,
+) -> bool {
+  let is_process_match =
+    match_config
+      .window_process
+      .as_ref()
+      .is_none_or(|match_type| {
+        process_name.is_some_and(|process_name| {
+          if process_name == "Zebar" {
+            match_type.is_match("Zebar") || match_type.is_match("zebar")
+          } else {
+            match_type.is_match(process_name)
+          }
+        })
+      });
+
+  let is_class_match =
+    match_config.window_class.as_ref().is_none_or(|match_type| {
+      class_name.is_some_and(|class_name| match_type.is_match(class_name))
+    });
+
+  let is_title_match =
+    match_config.window_title.as_ref().is_none_or(|match_type| {
+      window_title.is_some_and(|title| match_type.is_match(title))
+    });
+
+  is_process_match && is_class_match && is_title_match
 }
