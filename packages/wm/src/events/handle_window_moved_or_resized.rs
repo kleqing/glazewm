@@ -465,6 +465,10 @@ fn update_drag_state(
     if move_distance >= 10.0 || is_maximized {
       let parent = window.parent().context("No parent")?;
 
+      crate::commands::workspace::disable_auto_for_manual_edit(
+        &window.clone().into(),
+      );
+
       let is_fullscreen =
         matches!(window.state(), WindowState::Fullscreen(_))
           && !is_maximized;

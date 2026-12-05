@@ -1,12 +1,10 @@
 general:
   # Commands to run when the WM has started. This is useful for running a
   # script or launching another application.
-  # Example: The below command launches Zebar.
-  startup_commands: ['shell-exec zebar']
+  startup_commands: []
 
   # Commands to run just before the WM is shutdown.
-  # Example: The below command kills Zebar.
-  shutdown_commands: ['shell-exec taskkill /IM zebar.exe /F']
+  shutdown_commands: []
 
   # Commands to run after the WM config is reloaded.
   config_reload_commands: []
@@ -120,11 +118,92 @@ window_behavior:
       # Whether to show fullscreen windows as always on top.
       shown_on_top: false
 
+smart_direction:
+  # Automatically choose the split direction for new windows in a workspace.
+  # This only affects new insertions; it does not rearrange existing windows.
+  # A wide focused tile is split left/right, while a tall tile is split top/bottom.
+  # This behavior is suspended while live auto layout is enabled. A manual
+  # tiling edit turns it off for that workspace so later insertions follow the
+  # user's manual tree again.
+  # The default is false so the existing i3-style manual behavior is unchanged.
+  enabled: false
+
+  # Optional workspace-specific values override `enabled` above. For example:
+  # per_workspace:
+  #   '1': true
+  #   '2': false
+  per_workspace: {}
+
+auto_layout:
+  # Automatically arrange tiled windows using a built-in or custom layout.
+  # Auto layout is off by default. When enabled, GlazeWM recalculates only the
+  # affected workspace when tiled windows are added, removed, or moved.
+  # Initial enabled state for workspaces without a per-workspace override.
+  enabled: false
+
+  # Layout selected by default. Built-ins include columns, rows, bsp, spiral,
+  # fibonacci, master, centered_master, right_main, bottom_stack, and grid.
+  # `dwindle` is accepted as an alias for `bsp`; prefer `bsp` in new configs.
+  # Spiral uses a constant ~62/38 split at each step. Fibonacci alternates
+  # ~62/38 and ~38/62 splits, so the window regions shrink in a different rhythm.
+  # A custom name can be selected here as well.
+  default: 'bsp'
+
+  # Save runtime layout choices to `auto-layout-state.yaml` beside this file
+  # and restore them after a restart. When false, runtime choices are
+  # forgotten on restart and these config defaults are used again.
+  remember_state: false
+
+  # `cycle-auto-layout` selects the next available name in this ordered list
+  # and wraps around. If a custom layout is removed, its entry is skipped.
+  # If the current layout is not listed, it starts at the first valid name.
+  # Include the built-in or custom names you want to cycle through.
+  cycle: ['columns', 'rows', 'bsp', 'spiral', 'fibonacci', 'master', 'grid', 'focus']
+
+  # Initial per-workspace settings. A layout name (for example 'master')
+  # selects a layout while inheriting the global enabled value. An object can
+  # override either setting; enabled: true starts that workspace in live mode.
+  # Example:
+  # per_workspace:
+  #   '1':
+  #     enabled: true
+  #     layout: master
+  #   '2': focus
+  per_workspace: {}
+
+layout:
+  # Define one or more named layouts here. Names are used by `auto_layout`
+  # settings and commands; `display_name` changes only the friendly label in
+  # the tray menu and status item.
+  # Each split node has a direction and child sizes totaling 100%. Leaf nodes
+  # (nodes without children) are window slots. Extra windows extend the final
+  # slot with alternating BSP splits; unused slots are omitted.
+  # Applying a layout once arranges the tree without enabling live reflow.
+  # Live mode reapplies it when tiled windows are added, removed, or moved.
+  # Config reload keeps runtime selections; use Auto layout > Reset to config
+  # from the tray submenu to adopt the configured defaults for this workspace.
+  focus:
+    display_name: Focus
+    direction: horizontal
+    children:
+      - size: '60%'
+      - size: '40%'
+        direction: vertical
+        children:
+          - size: '50%'
+          - size: '50%'
+
+  # Add more named definitions under `layout`, for example `two_columns:`.
+
 workspaces:
   - name: '1'
+    display_name: "BSP"
   - name: '2'
+    display_name: "Grid"
   - name: '3'
+    display_name: "Rows"
   - name: '4'
+    display_name: "Focus"
   - name: '5'
   - name: '6'
   - name: '7'
@@ -134,9 +213,6 @@ workspaces:
 window_rules:
   - commands: ['ignore']
     match:
-      # Ignores any Zebar windows.
-      - window_process: { equals: 'zebar' }
-
       # Ignores picture-in-picture windows for browsers.
       - window_title: { regex: '[Pp]icture.in.[Pp]icture' }
         window_class: { regex: 'Chrome_WidgetWin_1|MozillaDialogClass' }
@@ -220,6 +296,19 @@ keybindings:
   # be inserted.
   - commands: ['toggle-tiling-direction']
     bindings: ['alt+v']
+
+  # Toggle live automatic layout for the focused workspace.
+  - commands: ['toggle-auto-layout']
+    bindings: ['alt+shift+v']
+
+  # Select the next available layout in auto_layout.cycle. Live mode stays
+  # unchanged; if enabled, the new selection is applied immediately.
+  - commands: ['cycle-auto-layout']
+    bindings: ['alt+ctrl+v']
+
+  # Apply the workspace's currently selected layout once, leaving it manual.
+  - commands: ['apply-current-layout']
+    bindings: ['alt+shift+ctrl+v']
 
   # Change focus from tiling windows -> floating -> fullscreen.
   - commands: ['wm-cycle-focus']

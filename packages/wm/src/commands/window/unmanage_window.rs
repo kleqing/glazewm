@@ -2,9 +2,12 @@ use anyhow::Context;
 use wm_common::{WindowState, WmEvent};
 
 use crate::{
-  commands::container::{
-    detach_container, flatten_child_split_containers,
-    set_focused_descendant,
+  commands::{
+    container::{
+      detach_container, flatten_child_split_containers,
+      set_focused_descendant,
+    },
+    workspace::queue_auto_reflow,
   },
   models::WindowContainer,
   traits::{CommonGetters, WindowGetters},
@@ -16,6 +19,7 @@ pub fn unmanage_window(
   window: WindowContainer,
   state: &mut WmState,
 ) -> anyhow::Result<()> {
+  let workspace = window.workspace();
   // Create iterator of parent, grandparent, and great-grandparent.
   let ancestors = window.ancestors().take(3).collect::<Vec<_>>();
 
@@ -55,6 +59,12 @@ pub fn unmanage_window(
     state
       .pending_sync
       .queue_containers_to_redraw(ancestor_to_redraw.tiling_children());
+  }
+
+  if window.state() == WindowState::Tiling {
+    if let Some(workspace) = workspace {
+      queue_auto_reflow(workspace, state);
+    }
   }
 
   Ok(())

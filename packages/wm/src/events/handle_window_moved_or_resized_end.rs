@@ -38,6 +38,15 @@ pub fn handle_window_moved_or_resized_end(
     return Ok(());
   };
 
+  // Stop live layout for manual drags that started from a tiled window.
+  // The window may have become floating during a move, so checking its
+  // current state here would miss drag-and-drop swaps.
+  if !active_drag.is_from_floating {
+    crate::commands::workspace::disable_auto_for_manual_edit(
+      &window.clone().into(),
+    );
+  }
+
   match &window {
     WindowContainer::NonTilingWindow(window) => {
       let is_maximized = try_warn!(window.native().is_maximized());
@@ -110,6 +119,9 @@ pub fn handle_window_moved_or_resized_end(
         // Window is a temporary floating window that should be
         // reverted back to tiling.
         let window = drop_as_tiling_window(window, state, config)?;
+        crate::commands::workspace::disable_auto_for_manual_edit(
+          &window.clone().into(),
+        );
         window.set_active_drag(None);
       }
     }

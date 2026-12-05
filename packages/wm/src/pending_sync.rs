@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use uuid::Uuid;
+use wm_platform::Rect;
 
 use crate::{
   models::{Container, Workspace},
@@ -16,6 +17,12 @@ pub struct PendingSync {
   /// Workspaces where z-order should be updated. Windows that match the
   /// focused window's state should be brought to the front.
   workspaces_to_reorder: Vec<Workspace>,
+
+  /// Workspaces that need their live auto layout recalculated.
+  workspaces_to_relayout: HashMap<Uuid, Workspace>,
+
+  /// Rectangles calculated in one pass when applying an automatic layout.
+  window_rects: HashMap<Uuid, Rect>,
 
   /// Whether native focus should be reassigned to the WM's focused
   /// container.
@@ -36,6 +43,8 @@ impl PendingSync {
   pub fn has_changes(&self) -> bool {
     !self.containers_to_redraw.is_empty()
       || !self.workspaces_to_reorder.is_empty()
+      || !self.workspaces_to_relayout.is_empty()
+      || !self.window_rects.is_empty()
       || self.needs_focus_update
       || self.needs_focused_effect_update
       || self.needs_all_effects_update
@@ -45,6 +54,8 @@ impl PendingSync {
   pub fn clear(&mut self) -> &mut Self {
     self.containers_to_redraw.clear();
     self.workspaces_to_reorder.clear();
+    self.workspaces_to_relayout.clear();
+    self.window_rects.clear();
     self.needs_focus_update = false;
     self.needs_focused_effect_update = false;
     self.needs_all_effects_update = false;
@@ -94,6 +105,47 @@ impl PendingSync {
   ) -> &mut Self {
     self.workspaces_to_reorder.push(workspace);
     self
+  }
+
+  pub fn queue_workspace_to_relayout(
+    &mut self,
+    workspace: Workspace,
+  ) -> &mut Self {
+    self
+      .workspaces_to_relayout
+      .insert(workspace.id(), workspace);
+    self
+  }
+
+  pub fn take_workspaces_to_relayout(&mut self) -> Vec<Workspace> {
+    std::mem::take(&mut self.workspaces_to_relayout)
+      .into_values()
+      .collect()
+  }
+
+  pub fn queue_window_rects(
+    &mut self,
+    rects: HashMap<Uuid, Rect>,
+  ) -> &mut Self {
+    self.window_rects.extend(rects);
+    self
+  }
+
+  pub fn window_rect(&self, window_id: Uuid) -> Option<Rect> {
+    self.window_rects.get(&window_id).cloned()
+  }
+
+  pub fn clear_window_rects(&mut self) {
+    self.window_rects.clear();
+  }
+
+  pub fn clear_window_rects_for(
+    &mut self,
+    window_ids: impl IntoIterator<Item = Uuid>,
+  ) {
+    for window_id in window_ids {
+      self.window_rects.remove(&window_id);
+    }
   }
 
   pub fn queue_focus_change(&mut self) -> &mut Self {

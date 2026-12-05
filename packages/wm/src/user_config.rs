@@ -1,6 +1,11 @@
-use std::{collections::HashMap, env, fs, path::PathBuf};
+use std::{
+  collections::{BTreeMap, HashMap},
+  env, fs,
+  path::PathBuf,
+};
 
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use wm_common::{
   InvokeCommand, KeybindingConfig, MatchType, ParsedConfig,
   WindowMatchConfig, WindowRuleConfig, WindowRuleEvent, WorkspaceConfig,
@@ -26,9 +31,23 @@ pub struct UserConfig {
   /// Unparsed user config string.
   pub value_str: String,
 
+  /// Runtime layout state restored when `remember_state` is enabled.
+  runtime_layout_state: BTreeMap<String, SavedWorkspaceLayoutState>,
+
+  /// Separate file used for runtime layout state persistence.
+  runtime_layout_state_path: PathBuf,
+
   /// Hashmap of window rule event types (e.g. `WindowRuleEvent::Manage`)
   /// and the corresponding window rules of that type.
   window_rules_by_event: HashMap<WindowRuleEvent, Vec<WindowRuleConfig>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+struct SavedWorkspaceLayoutState {
+  enabled: bool,
+  layout: String,
+  smart_direction: bool,
 }
 
 impl UserConfig {
@@ -47,12 +66,34 @@ impl UserConfig {
 
     let (config_value, config_str) = Self::read(&config_path)?;
 
+    let runtime_layout_state_path = config_path
+      .parent()
+      .context("Invalid config path.")?
+      .join("auto-layout-state.yaml");
+    let runtime_layout_state = if config_value.auto_layout.remember_state {
+      match fs::read_to_string(&runtime_layout_state_path) {
+        Ok(state) => serde_yaml::from_str(&state)
+          .context("Unable to read auto layout runtime state.")?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+          BTreeMap::new()
+        }
+        Err(error) => {
+          return Err(error)
+            .context("Unable to read auto layout runtime state.")
+        }
+      }
+    } else {
+      BTreeMap::new()
+    };
+
     let window_rules_by_event = Self::window_rules_by_event(&config_value);
 
     Ok(Self {
       path: config_path,
       value: config_value,
       value_str: config_str,
+      runtime_layout_state,
+      runtime_layout_state_path,
       window_rules_by_event,
     })
   }
@@ -72,7 +113,8 @@ impl UserConfig {
 
     // TODO: Improve error formatting of serde_yaml errors. Something
     // similar to https://github.com/AlexanderThaller/format_serde_error
-    let config_value = serde_yaml::from_str(&config_str)?;
+    let config_value: ParsedConfig = serde_yaml::from_str(&config_str)?;
+    config_value.validate_layouts()?;
 
     Ok((config_value, config_str))
   }
@@ -101,7 +143,86 @@ impl UserConfig {
     self.value = config_value;
     self.value_str = config_str;
 
+    if !self.value.auto_layout.remember_state {
+      self.runtime_layout_state.clear();
+    }
+
     Ok(())
+  }
+
+  /// Resolves initial runtime layout state, including an optional saved
+  /// state.
+  pub fn auto_layout_for_workspace(
+    &self,
+    workspace: &str,
+  ) -> (bool, String, bool) {
+    if self.value.auto_layout.remember_state {
+      if let Some(saved) = self.runtime_layout_state.get(workspace) {
+        if self.value.has_layout(&saved.layout) {
+          return (
+            saved.enabled,
+            saved.layout.clone(),
+            saved.smart_direction,
+          );
+        }
+      }
+    }
+
+    let (enabled, layout) =
+      self.value.auto_layout_for_workspace(workspace);
+    (
+      enabled,
+      layout,
+      self.value.smart_direction_for_workspace(workspace),
+    )
+  }
+
+  /// Whether a workspace has a valid saved runtime state to restore.
+  pub fn has_saved_auto_layout_state(&self, workspace: &str) -> bool {
+    self.value.auto_layout.remember_state
+      && self
+        .runtime_layout_state
+        .get(workspace)
+        .is_some_and(|saved| self.value.has_layout(&saved.layout))
+  }
+
+  /// Writes runtime layout choices to a separate file when persistence is
+  /// enabled.
+  pub fn save_runtime_layouts(
+    &mut self,
+    workspaces: &[Workspace],
+  ) -> anyhow::Result<()> {
+    if !self.value.auto_layout.remember_state {
+      return Ok(());
+    }
+
+    self.runtime_layout_state = workspaces
+      .iter()
+      .filter(|workspace| {
+        workspace.has_runtime_layout_override()
+          || workspace.has_runtime_direction_override()
+      })
+      .map(|workspace| {
+        (
+          workspace.config().name,
+          SavedWorkspaceLayoutState {
+            enabled: workspace.auto_layout_enabled(),
+            layout: workspace.auto_layout_name(),
+            smart_direction: workspace.smart_direction_enabled(),
+          },
+        )
+      })
+      .collect();
+
+    let contents = serde_yaml::to_string(&self.runtime_layout_state)?;
+    fs::write(&self.runtime_layout_state_path, contents).with_context(
+      || {
+        format!(
+          "Unable to save auto layout state to {}.",
+          self.runtime_layout_state_path.display()
+        )
+      },
+    )
   }
 
   fn default_window_rules(
