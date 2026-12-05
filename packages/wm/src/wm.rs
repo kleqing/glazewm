@@ -92,7 +92,7 @@ impl WindowManager {
             self.state.is_paused,
           )
           .find(|kb_config| {
-            kb_config.bindings.contains(&keybinding_event.0)
+            kb_config.bindings.contains(&keybinding_event.keybinding)
           })
           .map(|kb_config| kb_config.commands.clone());
 

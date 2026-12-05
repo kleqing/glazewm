@@ -96,6 +96,9 @@ pub struct GeneralConfig {
 
   /// Affects which windows get shown in the native Windows taskbar.
   pub show_all_in_taskbar: bool,
+
+  /// Controls which applications receive system-wide keybindings.
+  pub exclusive_apps: ExclusiveAppsConfig,
 }
 
 impl Default for GeneralConfig {
@@ -118,8 +121,47 @@ impl Default for GeneralConfig {
         }
       },
       show_all_in_taskbar: false,
+      exclusive_apps: ExclusiveAppsConfig::default(),
     }
   }
+}
+
+/// Configures application-specific keybinding exclusions.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all(serialize = "camelCase"))]
+pub struct ExclusiveAppsConfig {
+  /// Whether application keybinding exclusions start enabled.
+  pub enabled: bool,
+
+  /// Keybindings for toggling application keybinding exclusions.
+  #[serde(
+    default = "default_exclusive_apps_bindings",
+    deserialize_with = "deserialize_bindings",
+    serialize_with = "serialize_bindings"
+  )]
+  pub bindings: Vec<Keybinding>,
+
+  /// Window match rules for applications that receive keybindings
+  /// directly.
+  pub apps: Vec<ExclusiveAppConfig>,
+}
+
+impl Default for ExclusiveAppsConfig {
+  fn default() -> Self {
+    ExclusiveAppsConfig {
+      enabled: false,
+      bindings: default_exclusive_apps_bindings(),
+      apps: Vec::new(),
+    }
+  }
+}
+
+/// Returns the default toggle binding (`alt+e`).
+fn default_exclusive_apps_bindings() -> Vec<Keybinding> {
+  Keybinding::new(vec![Key::Alt, Key::E])
+    .ok()
+    .into_iter()
+    .collect()
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -323,6 +365,17 @@ pub struct WindowRuleConfig {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all(serialize = "camelCase"))]
 pub struct WindowMatchConfig {
+  pub window_process: Option<MatchType>,
+  pub window_class: Option<MatchType>,
+  pub window_title: Option<MatchType>,
+}
+
+/// Configures a keybinding exclusion rule and its optional tray label.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default, rename_all(serialize = "camelCase"))]
+pub struct ExclusiveAppConfig {
+  /// Friendly name shown in the system tray instead of selector values.
+  pub display_name: Option<String>,
   pub window_process: Option<MatchType>,
   pub window_class: Option<MatchType>,
   pub window_title: Option<MatchType>,

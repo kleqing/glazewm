@@ -9,7 +9,9 @@ use anyhow::Context;
 use auto_launch::AutoLaunch;
 use tokio::sync::mpsc;
 use tray_icon::{
-  menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+  menu::{
+    CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+  },
   Icon, TrayIcon, TrayIconBuilder,
 };
 #[cfg(target_os = "windows")]
@@ -22,6 +24,7 @@ enum TrayMenuId {
   ShowConfigFolder,
   #[cfg(target_os = "windows")]
   ToggleWindowAnimations,
+  ToggleExclusiveApps,
   RunOnStartup,
   Exit,
 }
@@ -34,6 +37,9 @@ impl Display for TrayMenuId {
       #[cfg(target_os = "windows")]
       TrayMenuId::ToggleWindowAnimations => {
         write!(f, "toggle_window_animations")
+      }
+      TrayMenuId::ToggleExclusiveApps => {
+        write!(f, "toggle_exclusive_apps")
       }
       TrayMenuId::RunOnStartup => write!(f, "run_on_startup"),
       TrayMenuId::Exit => write!(f, "exit"),
@@ -50,6 +56,7 @@ impl FromStr for TrayMenuId {
       "reload_config" => Ok(Self::ReloadConfig),
       #[cfg(target_os = "windows")]
       "toggle_window_animations" => Ok(Self::ToggleWindowAnimations),
+      "toggle_exclusive_apps" => Ok(Self::ToggleExclusiveApps),
       "run_on_startup" => Ok(Self::RunOnStartup),
       "exit" => Ok(Self::Exit),
       _ => anyhow::bail!("Invalid tray menu event: {}", event),
@@ -60,8 +67,29 @@ impl FromStr for TrayMenuId {
 pub struct SystemTray {
   pub config_reload_rx: mpsc::UnboundedReceiver<()>,
   pub exit_rx: mpsc::UnboundedReceiver<()>,
+  pub exclusive_apps_toggle_rx: mpsc::UnboundedReceiver<()>,
   _icon_thread: Option<std::thread::JoinHandle<()>>,
   _tray_icon: ThreadBound<TrayIcon>,
+  exclusive_apps_status_items: ThreadBound<ExclusiveAppsStatusItems>,
+}
+
+struct ExclusiveAppsStatusItems {
+  enabled: CheckMenuItem,
+  submenu: Submenu,
+}
+
+/// Configured selector values grouped by the field they match.
+#[derive(Default)]
+pub struct ExclusiveAppsMenuConfig {
+  pub process: Vec<String>,
+  pub class: Vec<String>,
+  pub title: Vec<String>,
+}
+
+struct TrayEventSenders {
+  config_reload: mpsc::UnboundedSender<()>,
+  exit: mpsc::UnboundedSender<()>,
+  exclusive_apps_toggle: mpsc::UnboundedSender<()>,
 }
 
 impl SystemTray {
@@ -72,6 +100,13 @@ impl SystemTray {
   ) -> anyhow::Result<Self> {
     let (exit_tx, exit_rx) = mpsc::unbounded_channel();
     let (config_reload_tx, config_reload_rx) = mpsc::unbounded_channel();
+    let (exclusive_apps_toggle_tx, exclusive_apps_toggle_rx) =
+      mpsc::unbounded_channel();
+    let event_senders = TrayEventSenders {
+      config_reload: config_reload_tx,
+      exit: exit_tx,
+      exclusive_apps_toggle: exclusive_apps_toggle_tx,
+    };
 
     let animations_enabled = Arc::new(Mutex::new({
       #[cfg(target_os = "windows")]
@@ -92,14 +127,19 @@ impl SystemTray {
         .unwrap_or(false),
     ));
 
-    let tray_icon = dispatcher.dispatch_sync(|| {
-      let tray_icon = Self::create_tray_icon(
-        *animations_enabled.lock().unwrap(),
-        *run_on_startup_enabled.lock().unwrap(),
-      )
-      .unwrap();
-      ThreadBound::new(tray_icon, dispatcher.clone())
-    })?;
+    let (tray_icon, exclusive_apps_status_items) = dispatcher
+      .dispatch_sync(|| {
+        Self::create_tray_icon(
+          *animations_enabled.lock().unwrap(),
+          *run_on_startup_enabled.lock().unwrap(),
+        )
+        .map(|(tray_icon, status_items)| {
+          (
+            ThreadBound::new(tray_icon, dispatcher.clone()),
+            ThreadBound::new(status_items, dispatcher.clone()),
+          )
+        })
+      })??;
 
     // Spawn thread to handle tray menu events.
     let config_path = config_path.to_owned();
@@ -112,8 +152,7 @@ impl SystemTray {
             &menu_event,
             &dispatcher,
             &config_path,
-            &config_reload_tx,
-            &exit_tx,
+            &event_senders,
             &animations_enabled,
             &run_on_startup_enabled,
           ) {
@@ -126,8 +165,10 @@ impl SystemTray {
     Ok(Self {
       config_reload_rx,
       exit_rx,
+      exclusive_apps_toggle_rx,
       _icon_thread: Some(icon_thread),
       _tray_icon: tray_icon,
+      exclusive_apps_status_items,
     })
   }
 
@@ -136,7 +177,10 @@ impl SystemTray {
     #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
     animations_enabled: bool,
     run_on_startup_enabled: bool,
-  ) -> anyhow::Result<TrayIcon> {
+  ) -> anyhow::Result<(TrayIcon, ExclusiveAppsStatusItems)> {
+    let (exclusive_apps_submenu, exclusive_apps_status_items) =
+      Self::create_exclusive_apps_submenu()?;
+
     let reload_config_item = MenuItem::with_id(
       TrayMenuId::ReloadConfig,
       "Reload config",
@@ -175,6 +219,7 @@ impl SystemTray {
     tray_menu.append_items(&[
       &reload_config_item,
       &config_dir_item,
+      &exclusive_apps_submenu,
       #[cfg(target_os = "windows")]
       &toggle_animations_item,
       &run_on_startup_item,
@@ -192,7 +237,95 @@ impl SystemTray {
       .with_icon(icon)
       .build()?;
 
-    Ok(tray_icon)
+    Ok((tray_icon, exclusive_apps_status_items))
+  }
+
+  /// Creates the exclusive-app submenu and the items whose text changes.
+  fn create_exclusive_apps_submenu(
+  ) -> anyhow::Result<(Submenu, ExclusiveAppsStatusItems)> {
+    let enabled_item = CheckMenuItem::with_id(
+      TrayMenuId::ToggleExclusiveApps,
+      "Enabled",
+      true,
+      false,
+      None,
+    );
+    let submenu =
+      Submenu::with_items("Exclusive apps", true, &[&enabled_item])?;
+
+    Ok((
+      submenu.clone(),
+      ExclusiveAppsStatusItems {
+        enabled: enabled_item,
+        submenu,
+      },
+    ))
+  }
+
+  /// Updates the enabled state shown in the tray.
+  pub fn update_exclusive_apps_status(
+    &self,
+    enabled: bool,
+  ) -> anyhow::Result<()> {
+    self.exclusive_apps_status_items.with(|items| {
+      items.enabled.set_checked(enabled);
+    })?;
+
+    Ok(())
+  }
+
+  /// Replaces the selector groups shown in the tray from the current
+  /// config.
+  pub fn update_exclusive_apps_config(
+    &self,
+    config: &ExclusiveAppsMenuConfig,
+  ) -> anyhow::Result<()> {
+    self.exclusive_apps_status_items.with(|items| {
+      while items.submenu.items().len() > 1 {
+        items.submenu.remove_at(1);
+      }
+
+      let groups = [
+        ("Process", "process", &config.process),
+        ("Class", "class", &config.class),
+        ("Title", "title", &config.title),
+      ];
+      if groups.iter().any(|(_, _, values)| !values.is_empty()) {
+        items.submenu.append(&PredefinedMenuItem::separator())?;
+      }
+      let mut has_group = false;
+
+      for (heading, id, values) in groups {
+        if values.is_empty() {
+          continue;
+        }
+        if has_group {
+          items.submenu.append(&PredefinedMenuItem::separator())?;
+        }
+
+        items.submenu.append(&MenuItem::with_id(
+          format!("exclusive_apps_{id}_heading"),
+          heading,
+          true,
+          None,
+        ))?;
+
+        for (index, value) in values.iter().enumerate() {
+          items.submenu.append(&MenuItem::with_id(
+            format!("exclusive_apps_{id}_{index}"),
+            truncate_status_value(value),
+            false,
+            None,
+          ))?;
+        }
+
+        has_group = true;
+      }
+
+      anyhow::Ok(())
+    })??;
+
+    Ok(())
   }
 
   fn load_icon(bytes: &[u8]) -> anyhow::Result<Icon> {
@@ -217,8 +350,7 @@ impl SystemTray {
     menu_id: &TrayMenuId,
     dispatcher: &Dispatcher,
     config_path: &Path,
-    config_reload_tx: &mpsc::UnboundedSender<()>,
-    exit_tx: &mpsc::UnboundedSender<()>,
+    event_senders: &TrayEventSenders,
     // LINT: `animations_enabled` is only used on Windows.
     #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
     animations_enabled: &Arc<Mutex<bool>>,
@@ -244,7 +376,11 @@ impl SystemTray {
         Ok(())
       }
       TrayMenuId::ReloadConfig => {
-        config_reload_tx.send(())?;
+        event_senders.config_reload.send(())?;
+        Ok(())
+      }
+      TrayMenuId::ToggleExclusiveApps => {
+        event_senders.exclusive_apps_toggle.send(())?;
         Ok(())
       }
       #[cfg(target_os = "windows")]
@@ -268,7 +404,7 @@ impl SystemTray {
         Ok(())
       }
       TrayMenuId::Exit => {
-        exit_tx.send(())?;
+        event_senders.exit.send(())?;
         Ok(())
       }
     }
@@ -288,4 +424,15 @@ fn auto_launch_instance() -> anyhow::Result<AutoLaunch> {
   let instance = AutoLaunch::new("GlazeWM", &exe_path, false, &args);
 
   Ok(instance)
+}
+
+/// Truncates tray text so long configured selector values fit in the menu.
+fn truncate_status_value(value: &str) -> String {
+  const MAX_CHARS: usize = 48;
+
+  if value.chars().count() <= MAX_CHARS {
+    return value.to_string();
+  }
+
+  format!("{}…", value.chars().take(MAX_CHARS - 1).collect::<String>())
 }
