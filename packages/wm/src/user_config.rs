@@ -1,9 +1,15 @@
-use std::{collections::HashMap, env, fs, path::PathBuf};
+use std::{
+  collections::{BTreeMap, HashMap},
+  env, fs,
+  path::PathBuf,
+};
 
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use wm_common::{
-  InvokeCommand, KeybindingConfig, MatchType, ParsedConfig,
-  WindowMatchConfig, WindowRuleConfig, WindowRuleEvent, WorkspaceConfig,
+  ExclusiveAppConfig, InvokeCommand, KeybindingConfig, MatchType,
+  ParsedConfig, WindowMatchConfig, WindowRuleConfig, WindowRuleEvent,
+  WorkspaceConfig,
 };
 
 use crate::{
@@ -26,9 +32,23 @@ pub struct UserConfig {
   /// Unparsed user config string.
   pub value_str: String,
 
+  /// Runtime layout state restored when `remember_state` is enabled.
+  runtime_layout_state: BTreeMap<String, SavedWorkspaceLayoutState>,
+
+  /// Separate file used for runtime layout state persistence.
+  runtime_layout_state_path: PathBuf,
+
   /// Hashmap of window rule event types (e.g. `WindowRuleEvent::Manage`)
   /// and the corresponding window rules of that type.
   window_rules_by_event: HashMap<WindowRuleEvent, Vec<WindowRuleConfig>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+struct SavedWorkspaceLayoutState {
+  enabled: bool,
+  layout: String,
+  smart_direction: bool,
 }
 
 impl UserConfig {
@@ -47,12 +67,34 @@ impl UserConfig {
 
     let (config_value, config_str) = Self::read(&config_path)?;
 
+    let runtime_layout_state_path = config_path
+      .parent()
+      .context("Invalid config path.")?
+      .join("auto-layout-state.yaml");
+    let runtime_layout_state = if config_value.auto_layout.remember_state {
+      match fs::read_to_string(&runtime_layout_state_path) {
+        Ok(state) => serde_yaml::from_str(&state)
+          .context("Unable to read auto layout runtime state.")?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+          BTreeMap::new()
+        }
+        Err(error) => {
+          return Err(error)
+            .context("Unable to read auto layout runtime state.")
+        }
+      }
+    } else {
+      BTreeMap::new()
+    };
+
     let window_rules_by_event = Self::window_rules_by_event(&config_value);
 
     Ok(Self {
       path: config_path,
       value: config_value,
       value_str: config_str,
+      runtime_layout_state,
+      runtime_layout_state_path,
       window_rules_by_event,
     })
   }
@@ -72,9 +114,30 @@ impl UserConfig {
 
     // TODO: Improve error formatting of serde_yaml errors. Something
     // similar to https://github.com/AlexanderThaller/format_serde_error
-    let config_value = serde_yaml::from_str(&config_str)?;
+    let config_value: ParsedConfig = serde_yaml::from_str(&config_str)?;
+    config_value.validate_layouts()?;
+    Self::validate_exclusive_apps(&config_value)?;
 
     Ok((config_value, config_str))
+  }
+
+  /// Validates application exclusion rules and their toggle bindings.
+  fn validate_exclusive_apps(config: &ParsedConfig) -> anyhow::Result<()> {
+    let exclusive_apps = &config.general.exclusive_apps;
+
+    for (index, app) in exclusive_apps.apps.iter().enumerate() {
+      if app.window_process.is_none()
+        && app.window_class.is_none()
+        && app.window_title.is_none()
+      {
+        anyhow::bail!(
+          "Application match rule {} must define at least one of `window_process`, `window_class`, or `window_title`.",
+          index + 1
+        );
+      }
+    }
+
+    Ok(())
   }
 
   /// Initializes a new config file from the sample config resource.
@@ -83,7 +146,7 @@ impl UserConfig {
       config_path.parent().context("Invalid config path.")?;
 
     fs::create_dir_all(parent_dir).with_context(|| {
-      format!("Unable to create directory {}.", &config_path.display())
+      format!("Unable to create directory {}.", config_path.display())
     })?;
 
     fs::write(config_path, SAMPLE_CONFIG).with_context(|| {
@@ -101,7 +164,86 @@ impl UserConfig {
     self.value = config_value;
     self.value_str = config_str;
 
+    if !self.value.auto_layout.remember_state {
+      self.runtime_layout_state.clear();
+    }
+
     Ok(())
+  }
+
+  /// Resolves initial runtime layout state, including an optional saved
+  /// state.
+  pub fn auto_layout_for_workspace(
+    &self,
+    workspace: &str,
+  ) -> (bool, String, bool) {
+    if self.value.auto_layout.remember_state {
+      if let Some(saved) = self.runtime_layout_state.get(workspace) {
+        if self.value.has_layout(&saved.layout) {
+          return (
+            saved.enabled,
+            saved.layout.clone(),
+            saved.smart_direction,
+          );
+        }
+      }
+    }
+
+    let (enabled, layout) =
+      self.value.auto_layout_for_workspace(workspace);
+    (
+      enabled,
+      layout,
+      self.value.smart_direction_for_workspace(workspace),
+    )
+  }
+
+  /// Whether a workspace has a valid saved runtime state to restore.
+  pub fn has_saved_auto_layout_state(&self, workspace: &str) -> bool {
+    self.value.auto_layout.remember_state
+      && self
+        .runtime_layout_state
+        .get(workspace)
+        .is_some_and(|saved| self.value.has_layout(&saved.layout))
+  }
+
+  /// Writes runtime layout choices to a separate file when persistence is
+  /// enabled.
+  pub fn save_runtime_layouts(
+    &mut self,
+    workspaces: &[Workspace],
+  ) -> anyhow::Result<()> {
+    if !self.value.auto_layout.remember_state {
+      return Ok(());
+    }
+
+    self.runtime_layout_state = workspaces
+      .iter()
+      .filter(|workspace| {
+        workspace.has_runtime_layout_override()
+          || workspace.has_runtime_direction_override()
+      })
+      .map(|workspace| {
+        (
+          workspace.config().name,
+          SavedWorkspaceLayoutState {
+            enabled: workspace.auto_layout_enabled(),
+            layout: workspace.auto_layout_name(),
+            smart_direction: workspace.smart_direction_enabled(),
+          },
+        )
+      })
+      .collect();
+
+    let contents = serde_yaml::to_string(&self.runtime_layout_state)?;
+    fs::write(&self.runtime_layout_state_path, contents).with_context(
+      || {
+        format!(
+          "Unable to save auto layout state to {}.",
+          self.runtime_layout_state_path.display()
+        )
+      },
+    )
   }
 
   fn default_window_rules(
@@ -284,6 +426,25 @@ impl UserConfig {
     pending_window_rules
   }
 
+  /// Finds the first exclusive-app rule that matches a window.
+  pub fn matching_exclusive_app(
+    &self,
+    process_name: Option<&str>,
+    class_name: Option<&str>,
+    window_title: Option<&str>,
+  ) -> Option<usize> {
+    self.value.general.exclusive_apps.apps.iter().position(
+      |match_config| {
+        matches_window_config(
+          match_config,
+          process_name,
+          class_name,
+          window_title,
+        )
+      },
+    )
+  }
+
   pub fn inactive_workspace_configs(
     &self,
     active_workspaces: &[Workspace],
@@ -316,6 +477,47 @@ impl UserConfig {
           monitor.index() == *monitor_index as usize
         })
     })
+  }
+
+  /// Gets exclusive-app toggle bindings that do not conflict with regular
+  /// keybindings.
+  pub fn exclusive_apps_toggle_bindings(
+    &self,
+  ) -> Vec<wm_platform::Keybinding> {
+    let regular_keybindings = self
+      .value
+      .keybindings
+      .iter()
+      .chain(
+        self
+          .value
+          .binding_modes
+          .iter()
+          .flat_map(|mode| &mode.keybindings),
+      )
+      .collect::<Vec<_>>();
+
+    self
+      .value
+      .general
+      .exclusive_apps
+      .bindings
+      .iter()
+      .filter(|toggle_binding| {
+        let conflicts = regular_keybindings.iter().any(|binding| {
+          binding.bindings.contains(toggle_binding)
+        });
+
+        if conflicts {
+          tracing::warn!(
+            "Exclusive-app toggle binding conflicts with a keybinding; use the tray to toggle exclusive apps."
+          );
+        }
+
+        !conflicts
+      })
+      .cloned()
+      .collect()
   }
 
   /// Gets the first inactive workspace config, prioritizing configs that
@@ -377,4 +579,38 @@ impl UserConfig {
       }
     })
   }
+}
+
+/// Matches the process, class, and title fields of an app rule.
+fn matches_window_config(
+  match_config: &ExclusiveAppConfig,
+  process_name: Option<&str>,
+  class_name: Option<&str>,
+  window_title: Option<&str>,
+) -> bool {
+  let is_process_match =
+    match_config
+      .window_process
+      .as_ref()
+      .is_none_or(|match_type| {
+        process_name.is_some_and(|process_name| {
+          if process_name == "Zebar" {
+            match_type.is_match("Zebar") || match_type.is_match("zebar")
+          } else {
+            match_type.is_match(process_name)
+          }
+        })
+      });
+
+  let is_class_match =
+    match_config.window_class.as_ref().is_none_or(|match_type| {
+      class_name.is_some_and(|class_name| match_type.is_match(class_name))
+    });
+
+  let is_title_match =
+    match_config.window_title.as_ref().is_none_or(|match_type| {
+      window_title.is_some_and(|title| match_type.is_match(title))
+    });
+
+  is_process_match && is_class_match && is_title_match
 }

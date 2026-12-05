@@ -93,6 +93,8 @@ With the benefit of using a custom path being that you can choose a different na
 
 ### Config: General
 
+`exclusive_apps` can pass matching application windows' key input through to the app. Set `enabled` to choose the startup state, use `bindings` (default `alt+e`) to toggle it, and list app rules in `apps`. The tray menu shows configured apps grouped by process, class, and title. Add an optional `display_name` to show a friendly label instead of the selector value. `window_class` is Windows-only.
+
 ```yaml
 general:
   # Commands to run when the WM has started (e.g. to run a script or launch
@@ -120,6 +122,14 @@ general:
     # - 'monitor_focus': Jump when focus changes between monitors.
     # - 'window_focus': Jump when focus changes between windows.
     trigger: "monitor_focus"
+
+  # Whether matching applications receive keybindings directly.
+  exclusive_apps:
+    enabled: false
+    bindings: ["alt+e"]
+    apps:
+      - display_name: Genshin Impact
+        window_process: { equals: "GenshinImpact" }
 ```
 
 ### Config: Keybindings
