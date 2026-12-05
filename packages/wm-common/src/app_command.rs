@@ -235,6 +235,18 @@ pub enum InvokeCommand {
     #[clap(required = true)]
     tiling_direction: TilingDirection,
   },
+  ToggleAutoLayout,
+  CycleAutoLayout,
+  SelectAutoLayout {
+    #[clap(long, required = true)]
+    name: String,
+  },
+  ApplyLayout {
+    #[clap(long, required = true)]
+    name: String,
+  },
+  ApplyCurrentLayout,
+  ReapplyLayoutConfig,
   WmCycleFocus {
     #[clap(long, default_value_t = false)]
     omit_floating: bool,

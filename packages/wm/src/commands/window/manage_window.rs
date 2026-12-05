@@ -7,6 +7,7 @@ use crate::{
   commands::{
     container::{attach_container, set_focused_descendant},
     window::run_window_rules,
+    workspace::queue_auto_reflow,
   },
   models::{
     Container, Monitor, NativeWindowProperties, NonTilingWindow,
@@ -70,6 +71,13 @@ pub fn manage_window(
     state.pending_sync.queue_workspace_to_reorder(
       window.workspace().context("No workspace.")?,
     );
+
+    if window.state() == WindowState::Tiling {
+      queue_auto_reflow(
+        window.workspace().context("No workspace.")?,
+        state,
+      );
+    }
 
     // Sibling containers need to be redrawn if the window is tiling.
     state.pending_sync.queue_container_to_redraw(
@@ -171,10 +179,45 @@ fn create_window(
 
   // Attach the new window as the first child of the target parent (if
   // provided), otherwise, add as a sibling of the focused container.
-  let (target_parent, target_index) = match target_parent {
+  let (mut target_parent, mut target_index) = match target_parent {
     Some(parent) => (parent, 0),
     None => insertion_target(&window_state, state)?,
   };
+
+  if window_state == WindowState::Tiling {
+    if let Some(workspace) = target_parent.workspace() {
+      if workspace.smart_direction_enabled()
+        && !workspace.auto_layout_enabled()
+        && target_index > 0
+      {
+        let focused_sibling = target_parent
+          .children()
+          .get(target_index - 1)
+          .and_then(|container| container.as_tiling_container().ok());
+
+        if let Some(focused_sibling) = focused_sibling {
+          let focused_rect = focused_sibling.to_rect()?;
+          let split_direction =
+            if focused_rect.width() >= focused_rect.height() {
+              wm_common::TilingDirection::Horizontal
+            } else {
+              wm_common::TilingDirection::Vertical
+            };
+          let split = crate::models::SplitContainer::new(
+            split_direction,
+            gaps_config.clone(),
+          );
+          crate::commands::container::wrap_in_split_container(
+            &split,
+            &target_parent,
+            &[focused_sibling],
+          )?;
+          target_parent = split.into();
+          target_index = 1;
+        }
+      }
+    }
+  }
 
   let target_workspace =
     target_parent.workspace().context("No target workspace.")?;

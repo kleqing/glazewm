@@ -12,6 +12,7 @@ use wm_platform::{CornerStyle, OpacityValue};
 use wm_platform::{Rect, WindowZOrder};
 
 use crate::{
+  commands::workspace::apply_layout,
   models::{Container, WindowContainer},
   traits::{CommonGetters, PositionGetters, WindowGetters},
   user_config::UserConfig,
@@ -22,6 +23,15 @@ pub fn platform_sync(
   state: &mut WmState,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
+  let workspaces_to_relayout =
+    state.pending_sync.take_workspaces_to_relayout();
+  for workspace in workspaces_to_relayout {
+    if workspace.auto_layout_enabled() {
+      let layout_name = workspace.auto_layout_name();
+      apply_layout(&workspace, &layout_name, state, config)?;
+    }
+  }
+
   let focused_container =
     state.focused_container().context("No focused container.")?;
 
@@ -189,7 +199,9 @@ fn redraw_containers(
     let descendant_focus_order = state
       .root_container
       .descendant_focus_order()
-      .collect::<Vec<_>>();
+      .enumerate()
+      .map(|(index, container)| (container.id(), index))
+      .collect::<std::collections::HashMap<_, _>>();
 
     // Sort the windows to update by their focus order. The most recently
     // focused window will be updated first.
@@ -198,11 +210,9 @@ fn redraw_containers(
         .workspace()
         .is_some_and(|workspace| workspace.is_displayed());
 
-      let focus_position = descendant_focus_order
-        .iter()
-        .position(|order| order.id() == window.id());
+      let focus_position = descendant_focus_order.get(&window.id());
 
-      (is_displayed, focus_position)
+      (is_displayed, focus_position.copied())
     });
 
     windows
@@ -289,9 +299,14 @@ fn redraw_containers(
       DisplayState::Showing | DisplayState::Shown
     );
 
-    if let Err(err) =
-      reposition_window(window, *hide_corner, &z_order, is_visible, config)
-    {
+    if let Err(err) = reposition_window(
+      window,
+      *hide_corner,
+      &z_order,
+      is_visible,
+      state.pending_sync.window_rect(window.id()),
+      config,
+    ) {
       tracing::warn!("Failed to set window position: {}", err);
     }
 
@@ -346,11 +361,14 @@ fn reposition_window(
   #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
   z_order: &WindowZOrder,
   is_visible: bool,
+  precomputed_rect: Option<Rect>,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
-  let rect = window
-    .to_rect()?
-    .apply_delta(&window.total_border_delta()?, None);
+  let window_rect = match precomputed_rect {
+    Some(rect) => rect,
+    None => window.to_rect()?,
+  };
+  let rect = window_rect.apply_delta(&window.total_border_delta()?, None);
 
   // For `HideMethod::PlaceInCorner`, we need to reposition hidden windows
   // to the corner of the monitor.

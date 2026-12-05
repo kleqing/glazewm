@@ -35,7 +35,8 @@ use wm_platform::{
 
 use crate::{
   ipc_server::IpcServer,
-  sys_tray::{ExclusiveAppsMenuConfig, SystemTray},
+  sys_tray::{ExclusiveAppsMenuConfig, SystemTray, TrayAutoLayoutAction},
+  traits::CommonGetters,
   user_config::UserConfig,
   wm::WindowManager,
 };
@@ -130,10 +131,15 @@ async fn start_wm(
   let mut config = UserConfig::new(config_path)?;
 
   // Add application icon to system tray.
-  let mut tray = SystemTray::new(&config.path, dispatcher.clone())?;
+  let mut tray = SystemTray::new(
+    &config.path,
+    config.value.available_layouts(),
+    dispatcher.clone(),
+  )?;
   update_exclusive_apps_menu_config(&tray, &config);
 
   let mut wm = WindowManager::new(&mut config, dispatcher.clone())?;
+  update_tray_auto_layout_status(&tray, &wm, &config)?;
 
   let mut ipc_server = IpcServer::start().await?;
 
@@ -198,6 +204,7 @@ async fn start_wm(
     tracing::error!("{:?}", err);
     dispatcher.show_error_dialog("Non-fatal error", &err.to_string());
   }
+  update_tray_auto_layout_status(&tray, &wm, &config)?;
 
   // Create an interval for periodically cleaning up invalid windows.
   let mut cleanup_interval = tokio::time::interval(Duration::from_secs(5));
@@ -297,6 +304,10 @@ async fn start_wm(
       Some(wm_event) = wm.event_rx.recv() => {
         tracing::debug!("Received WM event: {:?}", wm_event);
 
+        if matches!(&wm_event, WmEvent::UserConfigChanged { .. }) {
+          tray.update_layout_choices(&config.value.available_layouts())?;
+        }
+
         // Disable mouse listener when the WM is paused.
         if let WmEvent::PauseChanged { is_paused } = wm_event {
           let _ = mouse_listener.enable(!is_paused);
@@ -367,7 +378,23 @@ async fn start_wm(
         );
         Ok(())
       },
+      Some(action) = tray.auto_layout_rx.recv() => {
+        let command = match action {
+          TrayAutoLayoutAction::Toggle => InvokeCommand::ToggleAutoLayout,
+          TrayAutoLayoutAction::Cycle => InvokeCommand::CycleAutoLayout,
+          TrayAutoLayoutAction::ApplyOnce => InvokeCommand::ApplyCurrentLayout,
+          TrayAutoLayoutAction::ReapplyConfig => InvokeCommand::ReapplyLayoutConfig,
+          TrayAutoLayoutAction::SelectLayout(name) => {
+            InvokeCommand::SelectAutoLayout { name }
+          }
+        };
+        wm.process_commands(&vec![command], None, &mut config).map(|_| ())
+      },
     };
+
+    if let Err(err) = update_tray_auto_layout_status(&tray, &wm, &config) {
+      tracing::warn!("Failed to update auto layout tray status: {err}");
+    }
 
     if let Err(err) = res {
       tracing::error!("{:?}", err);
@@ -376,6 +403,9 @@ async fn start_wm(
   }
 
   tracing::info!("Window manager shutting down.");
+  if let Err(err) = config.save_runtime_layouts(&wm.state.workspaces()) {
+    tracing::error!("Failed to save auto layout state: {err}");
+  }
   wm.cleanup(&mut config, &mut ipc_server);
 
   Ok(())
@@ -503,6 +533,30 @@ fn match_type_value(match_type: &MatchType) -> &str {
     MatchType::Regex { regex } => regex,
     MatchType::NotEquals { not_equals } => not_equals,
     MatchType::NotRegex { not_regex } => not_regex,
+  }
+}
+
+fn update_tray_auto_layout_status(
+  tray: &SystemTray,
+  wm: &WindowManager,
+  config: &UserConfig,
+) -> anyhow::Result<()> {
+  let workspace = wm
+    .state
+    .focused_container()
+    .and_then(|container| container.workspace());
+
+  if let Some(workspace) = workspace {
+    let layout_name = workspace.auto_layout_name();
+    let display_name = config.value.layout_display_name(&layout_name);
+    tray.update_auto_layout_status(
+      Some(&workspace.config().name),
+      workspace.auto_layout_enabled(),
+      Some(&layout_name),
+      Some(&display_name),
+    )
+  } else {
+    tray.update_auto_layout_status(None, false, None, None)
   }
 }
 

@@ -3,8 +3,12 @@ use tracing::{info, warn};
 use wm_common::WindowState;
 
 use crate::{
-  commands::container::{
-    move_container_within_tree, replace_container, resize_tiling_container,
+  commands::{
+    container::{
+      move_container_within_tree, replace_container,
+      resize_tiling_container,
+    },
+    workspace::queue_auto_reflow,
   },
   models::{Container, InsertionTarget, WindowContainer},
   traits::{CommonGetters, TilingSizeGetters, WindowGetters},
@@ -29,10 +33,22 @@ pub fn update_window_state(
 
   info!("Updating window state: {:?}.", target_state);
 
-  match target_state {
+  let was_tiling = window.is_tiling_window();
+  let target_is_tiling = target_state == WindowState::Tiling;
+  let workspace = window.workspace();
+
+  let updated_window = match target_state {
     WindowState::Tiling => set_tiling(&window, state, config),
     _ => set_non_tiling(window, target_state, state),
+  }?;
+
+  if let Some(workspace) = workspace {
+    if was_tiling || target_is_tiling {
+      queue_auto_reflow(workspace, state);
+    }
   }
+
+  Ok(updated_window)
 }
 
 /// Updates the state of a window to be `WindowState::Tiling`.
