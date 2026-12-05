@@ -62,6 +62,17 @@ pub fn activate_workspace(
     config.value.gaps.clone(),
     tiling_direction,
   );
+  let (auto_layout_enabled, auto_layout_name, smart_direction_enabled) =
+    config.auto_layout_for_workspace(&workspace_config.name);
+  workspace.initialize_layout_state(
+    auto_layout_enabled,
+    auto_layout_name.clone(),
+    smart_direction_enabled,
+  );
+  if config.has_saved_auto_layout_state(&workspace_config.name) {
+    workspace.set_auto_layout_state(auto_layout_enabled, auto_layout_name);
+    workspace.set_smart_direction_state(smart_direction_enabled);
+  }
 
   // Attach the created workspace to the specified monitor.
   attach_container(

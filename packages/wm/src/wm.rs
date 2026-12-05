@@ -31,8 +31,9 @@ use crate::{
       update_window_state, WindowPositionTarget,
     },
     workspace::{
-      focus_workspace, move_workspace_in_direction,
-      update_workspace_config,
+      apply_layout_once, cycle_auto_layout, focus_workspace,
+      move_workspace_in_direction, reapply_layout_config,
+      select_auto_layout, toggle_auto_layout, update_workspace_config,
     },
   },
   events::{
@@ -92,7 +93,7 @@ impl WindowManager {
             self.state.is_paused,
           )
           .find(|kb_config| {
-            kb_config.bindings.contains(&keybinding_event.0)
+            kb_config.bindings.contains(&keybinding_event.keybinding)
           })
           .map(|kb_config| kb_config.commands.clone());
 
@@ -179,6 +180,8 @@ impl WindowManager {
       platform_sync(state, config)?;
     }
 
+    config.save_runtime_layouts(&state.workspaces())?;
+
     Ok(new_subject_container_id)
   }
 
@@ -228,6 +231,21 @@ impl WindowManager {
 
     if subject_container.is_detached() {
       bail!("Cannot run command because subject container is detached.");
+    }
+
+    if matches!(
+      command,
+      InvokeCommand::Move(_)
+        | InvokeCommand::Resize(_)
+        | InvokeCommand::Size(_)
+        | InvokeCommand::ToggleTilingDirection
+        | InvokeCommand::SetTilingDirection { .. }
+    ) && subject_container.as_direction_container().is_ok()
+    {
+      state.pending_sync.clear_window_rects();
+      crate::commands::workspace::disable_auto_for_manual_edit(
+        &subject_container,
+      );
     }
 
     match &command {
@@ -733,15 +751,49 @@ impl WindowManager {
         }
       }
       InvokeCommand::ToggleTilingDirection => {
-        toggle_tiling_direction(subject_container, state, config)
+        let workspace = subject_container.workspace();
+        toggle_tiling_direction(subject_container, state, config)?;
+        if let Some(workspace) = workspace {
+          state.pending_sync.queue_container_to_redraw(workspace);
+        }
+        Ok(())
       }
       InvokeCommand::SetTilingDirection { tiling_direction } => {
+        let workspace = subject_container.workspace();
         set_tiling_direction(
           subject_container,
           state,
           config,
           tiling_direction,
-        )
+        )?;
+        if let Some(workspace) = workspace {
+          state.pending_sync.queue_container_to_redraw(workspace);
+        }
+        Ok(())
+      }
+      InvokeCommand::ToggleAutoLayout => {
+        toggle_auto_layout(&subject_container, state, config)
+      }
+      InvokeCommand::CycleAutoLayout => {
+        cycle_auto_layout(&subject_container, state, config)
+      }
+      InvokeCommand::SelectAutoLayout { name } => {
+        select_auto_layout(&subject_container, name, state, config)
+      }
+      InvokeCommand::ApplyLayout { name } => {
+        apply_layout_once(&subject_container, name, state, config)
+      }
+      InvokeCommand::ApplyCurrentLayout => apply_layout_once(
+        &subject_container,
+        &subject_container
+          .workspace()
+          .context("No workspace.")?
+          .auto_layout_name(),
+        state,
+        config,
+      ),
+      InvokeCommand::ReapplyLayoutConfig => {
+        reapply_layout_config(&subject_container, state, config)
       }
       InvokeCommand::WmCycleFocus {
         omit_floating,

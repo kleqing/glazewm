@@ -93,6 +93,8 @@ setx GLAZEWM_CONFIG_PATH "C:\<配置文件路径>\config.yaml"
 
 ### 配置：常规
 
+`exclusive_apps` 可将匹配应用窗口的按键直接传递给应用。`enabled` 设置启动时的状态，使用 `bindings`（默认 `alt+e`）切换状态，并在 `apps` 中配置匹配规则。托盘菜单会按 process、class 和 title 分组显示已配置的应用。可选的 `display_name` 用于显示友好名称，未设置时显示 selector 的值。`window_class` 仅支持 Windows。
+
 ```yaml
 general:
   # WM 启动时运行的命令（例如运行脚本或启动另一个应用程序）。
@@ -118,6 +120,14 @@ general:
     # - 'monitor_focus': 当焦点在显示器之间切换时跳转。
     # - 'window_focus': 当焦点在窗口之间切换时跳转。
     trigger: "monitor_focus"
+
+  # 是否将匹配应用的快捷键直接传递给应用。
+  exclusive_apps:
+    enabled: false
+    bindings: ["alt+e"]
+    apps:
+      - display_name: Genshin Impact
+        window_process: { equals: "GenshinImpact" }
 ```
 
 ### 配置：快捷键

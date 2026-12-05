@@ -136,6 +136,14 @@ pub fn move_window_to_workspace(
           .pending_sync
           .queue_containers_to_redraw(current_workspace.tiling_children())
           .queue_containers_to_redraw(target_workspace.tiling_children());
+        crate::commands::workspace::queue_auto_reflow(
+          current_workspace.clone(),
+          state,
+        );
+        crate::commands::workspace::queue_auto_reflow(
+          target_workspace.clone(),
+          state,
+        );
       }
     }
 

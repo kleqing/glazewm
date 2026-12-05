@@ -32,6 +32,11 @@ struct WorkspaceInner {
   config: WorkspaceConfig,
   gaps_config: GapsConfig,
   tiling_direction: TilingDirection,
+  auto_layout_enabled: bool,
+  auto_layout_name: String,
+  smart_direction_enabled: bool,
+  has_runtime_layout_override: bool,
+  has_runtime_direction_override: bool,
 }
 
 impl Workspace {
@@ -48,6 +53,11 @@ impl Workspace {
       config,
       gaps_config,
       tiling_direction,
+      auto_layout_enabled: false,
+      auto_layout_name: "bsp".to_string(),
+      smart_direction_enabled: false,
+      has_runtime_layout_override: false,
+      has_runtime_direction_override: false,
     };
 
     Self(Rc::new(RefCell::new(workspace)))
@@ -61,6 +71,84 @@ impl Workspace {
   /// Update the underlying config for the workspace.
   pub fn set_config(&self, config: WorkspaceConfig) {
     self.0.borrow_mut().config = config;
+  }
+
+  /// Whether this workspace is currently controlled by a live auto layout.
+  pub fn auto_layout_enabled(&self) -> bool {
+    self.0.borrow().auto_layout_enabled
+  }
+
+  /// Name of the selected layout for this workspace.
+  pub fn auto_layout_name(&self) -> String {
+    self.0.borrow().auto_layout_name.clone()
+  }
+
+  /// Whether new manual insertions choose their split direction by aspect.
+  pub fn smart_direction_enabled(&self) -> bool {
+    self.0.borrow().smart_direction_enabled
+  }
+
+  /// Whether runtime layout controls have overridden config for this
+  /// workspace.
+  pub fn has_runtime_layout_override(&self) -> bool {
+    self.0.borrow().has_runtime_layout_override
+  }
+
+  /// Whether runtime split-direction controls have overridden config.
+  pub fn has_runtime_direction_override(&self) -> bool {
+    self.0.borrow().has_runtime_direction_override
+  }
+
+  /// Updates live layout state and records it as a runtime override.
+  pub fn set_auto_layout_state(&self, enabled: bool, name: String) {
+    let mut inner = self.0.borrow_mut();
+    inner.auto_layout_enabled = enabled;
+    inner.auto_layout_name = name;
+    inner.has_runtime_layout_override = true;
+  }
+
+  /// Updates smart-direction state and records it as a runtime override.
+  pub fn set_smart_direction_state(&self, enabled: bool) {
+    let mut inner = self.0.borrow_mut();
+    inner.smart_direction_enabled = enabled;
+    inner.has_runtime_direction_override = true;
+  }
+
+  /// Initializes layout state from the current config without marking it
+  /// as runtime state.
+  pub fn initialize_layout_state(
+    &self,
+    auto_layout_enabled: bool,
+    auto_layout_name: String,
+    smart_direction_enabled: bool,
+  ) {
+    let mut inner = self.0.borrow_mut();
+    inner.auto_layout_enabled = auto_layout_enabled;
+    inner.auto_layout_name = auto_layout_name;
+    inner.smart_direction_enabled = smart_direction_enabled;
+    inner.has_runtime_layout_override = false;
+    inner.has_runtime_direction_override = false;
+  }
+
+  /// Updates auto-layout defaults without changing runtime override
+  /// markers.
+  pub fn set_layout_config_state(&self, enabled: bool, name: String) {
+    let mut inner = self.0.borrow_mut();
+    inner.auto_layout_enabled = enabled;
+    inner.auto_layout_name = name;
+  }
+
+  /// Updates split-direction defaults without changing runtime override
+  /// markers.
+  pub fn set_direction_config_state(&self, enabled: bool) {
+    self.0.borrow_mut().smart_direction_enabled = enabled;
+  }
+
+  /// Clears runtime override markers after reapplying config.
+  pub fn clear_layout_overrides(&self) {
+    let mut inner = self.0.borrow_mut();
+    inner.has_runtime_layout_override = false;
+    inner.has_runtime_direction_override = false;
   }
 
   /// Whether the workspace is currently displayed by the parent monitor.

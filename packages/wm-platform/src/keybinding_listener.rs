@@ -66,18 +66,38 @@ impl Keybinding {
   }
 }
 
+/// Identifies whether a keybinding is a normal command or feature toggle.
+#[derive(Clone, Copy, Debug)]
+enum KeybindingKind {
+  Regular,
+  ExclusiveAppsToggle,
+}
+
+#[derive(Clone, Debug)]
+struct MappedKeybinding {
+  keybinding: Keybinding,
+  kind: KeybindingKind,
+}
+
+type KeybindingMap = HashMap<Key, Vec<MappedKeybinding>>;
+type SharedKeybindingMap = Arc<Mutex<KeybindingMap>>;
+
 /// A listener for system-wide keybindings.
 #[derive(Debug)]
 pub struct KeybindingListener {
   /// A receiver channel for outgoing keybinding events.
   event_rx: mpsc::UnboundedReceiver<KeybindingEvent>,
 
-  /// A map of keybindings to their trigger key.
+  /// A map of keybindings to their trigger key and purpose.
   ///
   /// The trigger key is the final key in a keybinding. For example, in
   /// the keybinding `[Key::Cmd, Key::Shift, Key::A]`, `Key::A` is the
   /// trigger key.
-  keybinding_map: Arc<Mutex<HashMap<Key, Vec<Keybinding>>>>,
+  keybinding_map: SharedKeybindingMap,
+
+  /// Whether matching application windows should receive normal
+  /// keybindings.
+  exclusive_apps_active: Arc<AtomicBool>,
 
   /// Whether the listener is currently enabled.
   enabled: Arc<AtomicBool>,
@@ -90,18 +110,22 @@ impl KeybindingListener {
   /// Creates an instance of `KeybindingListener`.
   pub fn new(
     keybindings: &[Keybinding],
+    exclusive_apps_bindings: &[Keybinding],
     dispatcher: &Dispatcher,
   ) -> crate::Result<Self> {
     let (event_tx, event_rx) = mpsc::unbounded_channel();
 
-    let keybinding_map =
-      Arc::new(Mutex::new(Self::create_keybinding_map(keybindings)));
+    let keybinding_map = Arc::new(Mutex::new(
+      Self::create_keybinding_map(keybindings, exclusive_apps_bindings),
+    ));
 
     let enabled = Arc::new(AtomicBool::new(true));
+    let exclusive_apps_active = Arc::new(AtomicBool::new(false));
 
     let keyboard_hook = Self::create_keyboard_hook(
       keybinding_map.clone(),
       enabled.clone(),
+      exclusive_apps_active.clone(),
       event_tx,
       dispatcher,
     )?;
@@ -109,6 +133,7 @@ impl KeybindingListener {
     Ok(Self {
       event_rx,
       keybinding_map,
+      exclusive_apps_active,
       enabled,
       keyboard_hook,
     })
@@ -121,14 +146,23 @@ impl KeybindingListener {
     self.event_rx.recv().await
   }
 
-  /// Updates the keybindings for the keybinding listener.
+  /// Updates regular keybindings and always-active exclusive-app toggles.
   ///
   /// # Panics
   ///
   /// If the internal mutex is poisoned.
-  pub fn update(&self, keybindings: &[Keybinding]) {
+  pub fn update(
+    &self,
+    keybindings: &[Keybinding],
+    exclusive_apps_bindings: &[Keybinding],
+  ) {
     *self.keybinding_map.lock().unwrap() =
-      Self::create_keybinding_map(keybindings);
+      Self::create_keybinding_map(keybindings, exclusive_apps_bindings);
+  }
+
+  /// Enables or disables application-specific keybinding exclusion.
+  pub fn set_exclusive_apps_active(&self, active: bool) {
+    self.exclusive_apps_active.store(active, Ordering::Relaxed);
   }
 
   /// Enables or disables the keybinding listener.
@@ -143,8 +177,9 @@ impl KeybindingListener {
 
   /// Creates and starts the keyboard hook with the given callback.
   fn create_keyboard_hook(
-    keybinding_map: Arc<Mutex<HashMap<Key, Vec<Keybinding>>>>,
+    keybinding_map: SharedKeybindingMap,
     enabled: Arc<AtomicBool>,
+    exclusive_apps_active: Arc<AtomicBool>,
     event_tx: mpsc::UnboundedSender<KeybindingEvent>,
     dispatcher: &Dispatcher,
   ) -> crate::Result<platform_impl::KeyboardHook> {
@@ -167,21 +202,30 @@ impl KeybindingListener {
         let mut cached_key_states = HashMap::new();
 
         // Find the matching keybindings based on the pressed keys.
-        let matched_keybindings = candidates.iter().filter(|keybinding| {
-          keybinding.keys().iter().all(|&key| {
-            if key == event.key {
-              return true;
-            }
+        let matched_keybindings =
+          candidates.iter().filter(|mapped_keybinding| {
+            mapped_keybinding.keybinding.keys().iter().all(|&key| {
+              if key == event.key {
+                return true;
+              }
 
-            *cached_key_states
-              .entry(key)
-              .or_insert_with(|| event.is_key_down(key))
-          })
-        });
+              *cached_key_states
+                .entry(key)
+                .or_insert_with(|| event.is_key_down(key))
+            })
+          });
 
         // Find the longest matching keybinding.
-        let Some(longest_keybinding) = matched_keybindings
-          .max_by_key(|keybinding| keybinding.keys().len())
+        let Some(longest_keybinding) =
+          matched_keybindings.max_by_key(|mapped_keybinding| {
+            (
+              mapped_keybinding.keybinding.keys().len(),
+              matches!(
+                mapped_keybinding.kind,
+                KeybindingKind::ExclusiveAppsToggle
+              ),
+            )
+          })
         else {
           return false;
         };
@@ -191,9 +235,9 @@ impl KeybindingListener {
           .iter()
           // Filter out modifier groups that have keys in the keybinding.
           .filter(|(_, group_keys)| {
-            !group_keys
-              .iter()
-              .any(|key| longest_keybinding.keys().contains(key))
+            !group_keys.iter().any(|key| {
+              longest_keybinding.keybinding.keys().contains(key)
+            })
           })
           // Use the group's "generic" key (e.g. `Key::Shift`) to check if
           // the modifier is held. This avoids lookups for `Key::LShift`
@@ -209,7 +253,20 @@ impl KeybindingListener {
           return false;
         }
 
-        let _ = event_tx.send(KeybindingEvent(longest_keybinding.clone()));
+        let is_exclusive_apps_toggle = matches!(
+          longest_keybinding.kind,
+          KeybindingKind::ExclusiveAppsToggle
+        );
+        if exclusive_apps_active.load(Ordering::Relaxed)
+          && !is_exclusive_apps_toggle
+        {
+          return false;
+        }
+
+        let _ = event_tx.send(KeybindingEvent {
+          keybinding: longest_keybinding.keybinding.clone(),
+          is_exclusive_apps_toggle,
+        });
 
         true
       },
@@ -220,14 +277,28 @@ impl KeybindingListener {
   /// Builds the keybinding map from configs.
   fn create_keybinding_map(
     keybindings: &[Keybinding],
-  ) -> HashMap<Key, Vec<Keybinding>> {
+    exclusive_apps_bindings: &[Keybinding],
+  ) -> KeybindingMap {
     let mut keybinding_map = HashMap::new();
 
     for keybinding in keybindings {
       keybinding_map
         .entry(*keybinding.trigger_key())
         .or_insert_with(Vec::new)
-        .push(keybinding.clone());
+        .push(MappedKeybinding {
+          keybinding: keybinding.clone(),
+          kind: KeybindingKind::Regular,
+        });
+    }
+
+    for keybinding in exclusive_apps_bindings {
+      keybinding_map
+        .entry(*keybinding.trigger_key())
+        .or_insert_with(Vec::new)
+        .push(MappedKeybinding {
+          keybinding: keybinding.clone(),
+          kind: KeybindingKind::ExclusiveAppsToggle,
+        });
     }
 
     keybinding_map

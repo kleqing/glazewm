@@ -123,8 +123,15 @@ pub struct WindowEventNotification(
   pub Option<WindowEventNotificationInner>,
 );
 
+/// A keybinding event produced by the global keyboard listener.
 #[derive(Clone, Debug)]
-pub struct KeybindingEvent(pub Keybinding);
+pub struct KeybindingEvent {
+  /// The matched keybinding.
+  pub keybinding: Keybinding,
+
+  /// Whether this binding toggles exclusive-app handling.
+  pub is_exclusive_apps_toggle: bool,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MouseButton {
