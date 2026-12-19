@@ -274,6 +274,8 @@ window_rules:
       - window_process: { equals: "POWERPNT" }
         window_class: { not_regex: "PPTFrameClass" }
       - window_process: { equals: "CleanShot X" }
+      - window_class: { equals: "TWizardForm" }
+
 binding_modes:
   # When enabled, the focused window can be resized via arrow keys or HJKL.
   - name: "resize"
