@@ -37,7 +37,7 @@ use crate::{
   ipc_server::IpcServer,
   sys_tray::{ExclusiveAppsMenuConfig, SystemTray, TrayAutoLayoutAction},
   traits::CommonGetters,
-  user_config::UserConfig,
+  user_config::{default_config_dir, UserConfig},
   wm::WindowManager,
 };
 
@@ -568,11 +568,18 @@ fn update_tray_auto_layout_status(
 
 /// Initialize logging with the specified verbosity level.
 ///
-/// Error logs are saved to `~/.glzr/glazewm/errors.log`.
+/// Error logs are saved to the platform default config directory
+/// (`%USERPROFILE%/.config/glazewm` on Windows, `~/.glzr/glazewm` on
+/// macOS).
 fn setup_logging(verbosity: &Verbosity) -> anyhow::Result<()> {
-  let error_log_dir = home::home_dir()
-    .context("Unable to get home directory.")?
-    .join(".glzr/glazewm/");
+  let error_log_dir = default_config_dir()?;
+
+  std::fs::create_dir_all(&error_log_dir).with_context(|| {
+    format!(
+      "Unable to create log directory {}.",
+      error_log_dir.display()
+    )
+  })?;
 
   let error_writer =
     tracing_appender::rolling::never(error_log_dir, "errors.log");
