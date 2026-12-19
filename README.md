@@ -1,6 +1,6 @@
 <div align="center">
 
-> V3 is finally out - check out the changelog [here](https://github.com/glzr-io/GlazeWM/releases) 🔥
+> V3 is finally out - check out the changelog [here](https://github.com/kleqing/GlazeWM/releases) 🔥
 
   <br>
   <img src="./resources/assets/logo.svg" width="230" alt="GlazeWM logo" />
@@ -10,9 +10,7 @@
 
 **A tiling window manager for Windows inspired by i3wm.**
 
-[![Discord invite][discord-badge]][discord-link]
 [![Downloads][downloads-badge]][downloads-link]
-[![Good first issues][issues-badge]][issues-link]
 
 GlazeWM lets you easily organize windows and adjust their layout on the fly by using keyboard-driven commands.
 
@@ -20,7 +18,7 @@ GlazeWM lets you easily organize windows and adjust their layout on the fly by u
 [Default keybindings](#default-keybindings) •
 [Config documentation](#config-documentation) •
 [FAQ](#faq) •
-[Contributing ↗](https://github.com/glzr-io/glazewm/blob/main/CONTRIBUTING.md)
+[Contributing ↗](https://github.com/kleqing/glazewm/blob/main/CONTRIBUTING.md)
 
 ![Demo video][demo-video]
 
@@ -31,39 +29,25 @@ GlazeWM lets you easily organize windows and adjust their layout on the fly by u
 - Simple YAML configuration
 - Multi-monitor support
 - Customizable rules for specific windows
+- Built-in and custom automatic layouts (BSP, master/stack, spiral, grid, and more)
+- Cursor-based insertion and smart split direction
+- Exclusive-app mode for games, remote desktops, and other apps that need raw keyboard input
 - Easy one-click installation
 - Standalone application with no external companion apps required
 
 ## Installation
 
-**The latest version of GlazeWM is downloadable via [releases](https://github.com/glzr-io/GlazeWM/releases).**
+**The latest Windows installer is downloadable via [releases](https://github.com/kleqing/GlazeWM/releases).**
 
-GlazeWM is also available through several package managers:
+The installer is standalone and only installs GlazeWM (no companion apps are required or bundled).
 
-**Winget**
-
-```sh
-winget install GlazeWM
-```
-
-**Chocolatey**
-
-```sh
-choco install glazewm
-```
-
-**Scoop**
-
-```sh
-scoop bucket add extras
-scoop install extras/glazewm
-```
+> Note: this fork publishes Windows releases only. Package-manager packages (Winget, Chocolatey, Scoop) track upstream GlazeWM and are not maintained for this fork.
 
 ## Contributing
 
 Help fix something that annoys you, or add a feature you've been wanting for a long time! Contributions are very welcome.
 
-Local development and guidelines are available in the [contributing guide](https://github.com/glzr-io/glazewm/blob/main/CONTRIBUTING.md).
+Local development and guidelines are available in the [contributing guide](https://github.com/kleqing/glazewm/blob/main/CONTRIBUTING.md).
 
 ## Default keybindings
 
@@ -73,9 +57,18 @@ Below is a cheat sheet of all available commands and their default keybindings.
 
 ![Infographic](/resources/assets/cheatsheet.png)
 
+Additional bindings in the default config (not shown in the infographic):
+
+| Binding             | Command                                            | Description                                                    |
+| ------------------- | -------------------------------------------------- | -------------------------------------------------------------- |
+| `alt+shift+v`       | `toggle-auto-layout`                               | Toggle live auto layout for the focused workspace.             |
+| `alt+ctrl+v`        | `cycle-auto-layout`                                | Select the next layout in `auto_layout.cycle`.                 |
+| `alt+shift+ctrl+v`  | `apply-current-layout`                             | Arrange the workspace once with the current layout, then stop. |
+| `alt+e`             | — (`general.exclusive_apps.bindings`)              | Toggle exclusive-app mode.                                     |
+
 ## Config documentation
 
-The [default config](https://github.com/glzr-io/glazewm/blob/main/resources/assets/sample-config.yaml) file is generated at `%userprofile%\.config\glazewm\config.yaml` on Windows and `~/.glzr/glazewm/config.yaml` on macOS. An existing Windows config at `%userprofile%\.glzr\glazewm\config.yaml` is copied to the new location on first launch; the legacy file is kept.
+The [default config](https://github.com/kleqing/glazewm/blob/main/resources/assets/sample-config.yaml) file is generated at `%userprofile%\.config\glazewm\config.yaml` on Windows and `~/.glzr/glazewm/config.yaml` on macOS. An existing Windows config at `%userprofile%\.glzr\glazewm\config.yaml` is copied to the new location on first launch; the legacy file is kept.
 
 To use a different config file location, you can launch the GlazeWM executable with the CLI argument `--config="..."`, like so:
 
@@ -91,9 +84,9 @@ setx GLAZEWM_CONFIG_PATH "C:\<PATH_TO_CONFIG>\config.yaml"
 
 With the benefit of using a custom path being that you can choose a different name for the config file, such as `glazewm.yaml`.
 
-### Config: General
+Error logs are written to `errors.log` in the same platform config directory (`%USERPROFILE%\.config\glazewm\errors.log` on Windows, `~/.glzr/glazewm/errors.log` on macOS). The generated default config contains comments explaining every option.
 
-`exclusive_apps` can pass matching application windows' key input through to the app. Set `enabled` to choose the startup state, use `bindings` (default `alt+e`) to toggle it, and list app rules in `apps`. The tray menu shows configured apps grouped by process, class, and title. Add an optional `display_name` to show a friendly label instead of the selector value. `window_class` is Windows-only.
+### Config: General
 
 ```yaml
 general:
@@ -123,13 +116,43 @@ general:
     # - 'window_focus': Jump when focus changes between windows.
     trigger: "monitor_focus"
 
-  # Whether matching applications receive keybindings directly.
+  # How windows are hidden when switching workspaces:
+  # - 'cloak': (Windows-only) Recommended option for Windows.
+  # - 'hide': (Windows-only) Legacy option with stability issues in some apps.
+  # - 'place_in_corner': Always used on macOS.
+  hide_method: "cloak"
+
+  # Whether to show windows from all workspaces in the native taskbar.
+  show_all_in_taskbar: false
+
+  # Pass keyboard input through to matching apps. See "Config: Exclusive apps".
+  exclusive_apps:
+    enabled: false
+    bindings: ["alt+e"]
+    apps: []
+```
+
+### Config: Exclusive apps
+
+`general.exclusive_apps` makes GlazeWM stop handling its keybindings while a matching application window is focused, so the application receives keyboard input directly (useful for games, remote desktops, etc.).
+
+- `enabled`: whether exclusive mode starts enabled. Default `false`.
+- `bindings`: keybindings that toggle exclusive mode at runtime. Default `["alt+e"]`. A binding that conflicts with a regular keybinding is ignored with a warning in the log; use the tray menu instead.
+- `apps`: match rules. Each rule must define at least one of `window_process`, `window_class` (Windows-only), or `window_title`, using the same match forms as window rules (`equals`, `includes`, `regex`, `not_equals`, `not_regex`). `display_name` is optional and sets the friendly label shown in the tray menu.
+
+The system tray **Exclusive apps** submenu toggles the mode and lists configured apps grouped by process, class, and title.
+
+```yaml
+general:
   exclusive_apps:
     enabled: false
     bindings: ["alt+e"]
     apps:
       - display_name: Genshin Impact
         window_process: { equals: "GenshinImpact" }
+      - display_name: Picture in Picture
+        window_title: { regex: "[Pp]icture.in.[Pp]icture" }
+        window_class: { regex: "Chrome_WidgetWin_1|MozillaDialogClass" }
 ```
 
 ### Config: Keybindings
@@ -244,6 +267,32 @@ gaps:
     left: "20px"
 ```
 
+### Config: Initial tiling direction
+
+`initial_tiling_direction` sets the initial tiling direction for new workspaces:
+
+- `"horizontal"`: side by side; new tiled windows are placed to the right.
+- `"vertical"`: one above the other; new tiled windows are placed below.
+- `"default"`: picks `"horizontal"` on landscape monitors and `"vertical"` on portrait monitors.
+
+```yaml
+initial_tiling_direction: "default"
+```
+
+### Config: Smart direction
+
+`smart_direction` automatically chooses the split direction for new windows based on the focused tile's shape: a wide tile is split left/right and a tall tile is split top/bottom. It only affects new insertions (it does not rearrange existing windows), is suspended while live auto layout is active, and a manual tiling edit turns it off for that workspace. The default is `false`, preserving i3-style manual behavior.
+
+Use `per_workspace` (keyed by workspace `name`) to override the global value:
+
+```yaml
+smart_direction:
+  enabled: false
+  per_workspace:
+    "1": true
+    "2": false
+```
+
 ### Config: Workspaces
 
 Workspaces need to be predefined via the `workspaces` property in the config file. A workspace is automatically assigned to each monitor on startup.
@@ -320,6 +369,11 @@ window_behavior:
   # Allowed values: 'tiling', 'floating'.
   initial_state: "tiling"
 
+  # Insert new tiled windows beside the tiled window under the cursor.
+  # The cursor position chooses the side. Only applies on manual-layout
+  # workspaces; live auto layout takes precedence. Off by default.
+  cursor_based_insertion: false
+
   # Sets the default options for when a new window is created. This also
   # changes the defaults for when the state change commands, like
   # `set-floating`, are used without any flags.
@@ -335,6 +389,93 @@ window_behavior:
       # Maximize the window if possible. If the window doesn't have a
       # maximize button, then it'll be made fullscreen normally instead.
       maximized: false
+```
+
+`cursor_based_insertion` inserts a new tiled window beside the tiled window under the cursor, with the cursor position choosing the side. It only applies on manual-layout workspaces (live auto layout takes precedence). If the cursor is over a floating window, empty space, or an unmanaged window, the default insertion behavior is used.
+
+### Config: Auto layout
+
+GlazeWM can automatically arrange tiled windows using a built-in or custom layout. Auto layout is off by default. When live mode is enabled, GlazeWM recalculates only the affected workspace whenever tiled windows are added, removed, or moved. A manual tiling edit disables live mode for that workspace.
+
+```yaml
+auto_layout:
+  # Initial enabled state for workspaces without a per-workspace override.
+  enabled: false
+
+  # Layout used by default. Can be a built-in layout or a custom layout from
+  # `layout`. `dwindle` is accepted as an alias for `bsp`.
+  default: "bsp"
+
+  # Save runtime layout choices to `auto-layout-state.yaml` beside this file
+  # and restore them after a restart. When false, runtime choices are
+  # forgotten on restart and these config defaults are used again.
+  remember_state: false
+
+  # Ordered layout names used by `cycle-auto-layout`. Unknown/removed names
+  # are skipped.
+  cycle:
+    ["columns", "rows", "bsp", "spiral", "fibonacci", "master", "grid", "focus"]
+
+  # Per-workspace overrides keyed by workspace name. A layout name inherits
+  # the global `enabled` value; an object can override `enabled` and/or
+  # `layout`.
+  per_workspace:
+    "1":
+      enabled: true
+      layout: master
+    "2": focus
+```
+
+Built-in layouts:
+
+| Name              | Behavior                                                                 |
+| ----------------- | ------------------------------------------------------------------------ |
+| `columns`         | Equal-width columns side by side.                                        |
+| `rows`            | Equal-height rows stacked top to bottom.                                 |
+| `bsp`             | Recursive 50/50 splits alternating between horizontal and vertical.      |
+| `dwindle`         | Alias for `bsp` (prefer `bsp` in new configs).                           |
+| `spiral`          | Alternating spiral splits using a constant ~62/38 split at each step.    |
+| `fibonacci`       | Alternating spiral splits using ~62/38 and ~38/62 splits.                |
+| `master`          | Main pane (60%) on the left; other windows stacked on the right (40%).   |
+| `centered_master` | Main pane (60%) centered; other windows stacked on both sides.           |
+| `right_main`      | Main pane (60%) on the right; other windows stacked on the left (40%).   |
+| `bottom_stack`    | Main pane (60%) on top; other windows arranged side by side below (40%). |
+| `grid`            | Near-square grid of equal cells, filled row by row.                      |
+
+Layout commands and default bindings:
+
+| Command                           | Default binding     | Description                                                                                              |
+| --------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `toggle-auto-layout`              | `alt+shift+v`       | Toggle live auto layout for the focused workspace.                                                       |
+| `cycle-auto-layout`               | `alt+ctrl+v`        | Select the next valid layout in `auto_layout.cycle`. Keeps the current live setting; applies immediately if live mode is on. |
+| `select-auto-layout --name <name>` | —                   | Select an exact layout without changing the live setting; applies immediately if live mode is on.         |
+| `apply-layout --name <name>`      | —                   | Arrange the workspace once with the named layout, then leave live mode off.                              |
+| `apply-current-layout`            | `alt+shift+ctrl+v`  | Arrange the workspace once with its currently selected layout, then leave live mode off.                 |
+| `reapply-layout-config`           | —                   | Reset the workspace's runtime layout state to the values in the config file.                             |
+
+The tray **Auto layout** submenu provides the same actions: toggle, **Next layout**, a **Layout** picker, **Arrange once**, and **Reset to config**.
+
+### Config: Custom layouts
+
+Named layouts are defined under `layout` and can be referenced anywhere a layout name is accepted (`auto_layout.default`, `auto_layout.per_workspace`, layout commands). Custom names cannot conflict with built-in layout names.
+
+- `display_name` (root only): friendly label shown in the tray menu.
+- `direction` (split nodes only): `horizontal` or `vertical`.
+- `children` (split nodes only): at least two children; every child needs a positive percentage `size` and sibling sizes must total `100%`. Root cannot set `size`.
+- Leaf nodes (no `children`) are window slots. Extra windows extend the last slot with alternating BSP splits; unused slots are omitted.
+
+```yaml
+layout:
+  focus:
+    display_name: Focus
+    direction: horizontal
+    children:
+      - size: "60%"
+      - size: "40%"
+        direction: vertical
+        children:
+          - size: "50%"
+          - size: "50%"
 ```
 
 ### Config: Binding modes
@@ -369,9 +510,9 @@ Right-click the GlazeWM icon in the system tray and select "Run on system startu
 
 **Q: How can I create `<insert layout>`?**
 
-You can create custom layouts by changing the tiling direction with `alt+v`. This changes where the next window is placed _in relation to the current window_. If the current window's direction is horizontal, the new window will be placed to the right of it. If it is vertical, it will be placed below it. This also applies when moving windows; the tiling direction of the stationary window will affect where the moved window will be placed.
+GlazeWM has native automatic layouts. Enable live auto layout for the focused workspace with `toggle-auto-layout` (default `alt+shift+v`), cycle layouts with `cycle-auto-layout` (default `alt+ctrl+v`), or apply a layout once with `apply-current-layout` (default `alt+shift+ctrl+v`). See [Config: Auto layout](#config-auto-layout) for built-in layouts and per-workspace defaults, and [Config: Custom layouts](#config-custom-layouts) for defining your own layouts.
 
-Community-made scripts like [Dutch-Raptor/GAT-GWM](https://github.com/Dutch-Raptor/GAT-GWM) and [burgr033/GlazeWM-autotiling-python](https://github.com/burgr033/GlazeWM-autotiling-python) can be used to automatically change the tiling direction. Native support for automatic layouts isn't _currently_ supported.
+For manual layouts, change the tiling direction with `alt+v`. This changes where the next window is placed _in relation to the current window_: if horizontal, the new window is placed to the right; if vertical, it is placed below. This also applies when moving windows; the tiling direction of the stationary window affects where the moved window is placed.
 
 **Q: How do I create a rule for `<insert application>`?**
 
@@ -389,12 +530,8 @@ Programs like Winlister or AutoHotkey's Window Spy can be useful for getting inf
 
 **Q: How can I ignore GlazeWM's keybindings when `<insert application>` is focused?**
 
-This isn't currently supported, however, the keybinding `alt+shift+p` in the default config is used to disable all other keybindings until `alt+shift+p` is pressed again.
+Use `general.exclusive_apps` (see [Config: Exclusive apps](#config-exclusive-apps)): list the application under `apps` and toggle exclusive mode with `alt+e` or the tray menu, or set `enabled: true` to start with it enabled. As a temporary global switch, `alt+shift+p` in the default config toggles `wm-toggle-pause`, which disables window management and all other keybindings until pressed again.
 
-[discord-badge]: https://img.shields.io/discord/1041662798196908052.svg?logo=discord&colorB=7289DA
-[discord-link]: https://discord.gg/ud6z3qjRvM
-[downloads-badge]: https://img.shields.io/github/downloads/glzr-io/glazewm/total?logo=github&logoColor=white
-[downloads-link]: https://github.com/glzr-io/glazewm/releases
-[issues-badge]: https://img.shields.io/badge/good_first_issues-7057ff
-[issues-link]: https://github.com/orgs/glzr-io/projects/4/views/1?sliceBy%5Bvalue%5D=good+first+issue
+[downloads-badge]: https://img.shields.io/github/downloads/kleqing/glazewm/total?logo=github&logoColor=white
+[downloads-link]: https://github.com/kleqing/glazewm/releases
 [demo-video]: resources/assets/demo.webp
