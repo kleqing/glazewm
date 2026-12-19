@@ -1,3 +1,11 @@
+# Sets the initial tiling direction for new workspaces. This controls where
+# the first tiled window is placed relative to the focused window:
+# - 'horizontal': side by side (new window to the right).
+# - 'vertical': one above the other (new window below).
+# - 'default': picks 'horizontal' on landscape monitors and 'vertical' on
+#   portrait monitors.
+initial_tiling_direction: "default"
+
 general:
   # Commands to run when the WM has started. This is useful for running a
   # script or launching another application.
@@ -46,8 +54,8 @@ general:
   # Each entry in `apps` can optionally set `display_name`, which is the
   # label shown in the system tray.
   # apps:
-  #   - display_name: Picture in Picture
-  #     window_title: { regex: '[Pp]icture.in.[Pp]icture' }
+  #   - window_title: { regex: '[Pp]icture.in.[Pp]icture' }
+  #     display_name: Picture in Picture
   exclusive_apps:
     enabled: false
     bindings: ["alt+e"]
@@ -114,6 +122,13 @@ window_behavior:
   # Allowed values: 'tiling', 'floating'.
   initial_state: "tiling"
 
+  # Insert new tiled windows beside the tiled window under the cursor. The
+  # cursor position chooses the side. This only applies on manual-layout
+  # workspaces; live auto layout takes precedence. If the cursor is over a
+  # floating window, empty space, or an unmanaged window, the default
+  # insertion behavior is used. This is off by default.
+  cursor_based_insertion: false
+
   # Sets the default options for when a new window is created. This also
   # changes the defaults for when the state change commands, like
   # `set-floating`, are used without any flags.
@@ -162,7 +177,7 @@ auto_layout:
   # Spiral uses a constant ~62/38 split at each step. Fibonacci alternates
   # ~62/38 and ~38/62 splits, so the window regions shrink in a different rhythm.
   # A custom name can be selected here as well.
-  default: 'bsp'
+  default: "bsp"
 
   # Save runtime layout choices to `auto-layout-state.yaml` beside this file
   # and restore them after a restart. When false, runtime choices are
@@ -173,7 +188,8 @@ auto_layout:
   # and wraps around. If a custom layout is removed, its entry is skipped.
   # If the current layout is not listed, it starts at the first valid name.
   # Include the built-in or custom names you want to cycle through.
-  cycle: ['columns', 'rows', 'bsp', 'spiral', 'fibonacci', 'master', 'grid', 'focus']
+  cycle:
+    ["columns", "rows", "bsp", "spiral", "fibonacci", "master", "grid", "focus"]
 
   # Initial per-workspace settings. A layout name (for example 'master')
   # selects a layout while inheriting the global enabled value. An object can
@@ -201,29 +217,39 @@ layout:
     display_name: Focus
     direction: horizontal
     children:
-      - size: '60%'
-      - size: '40%'
+      - size: "60%"
+      - size: "40%"
         direction: vertical
         children:
-          - size: '50%'
-          - size: '50%'
+          - size: "50%"
+          - size: "50%"
 
   # Add more named definitions under `layout`, for example `two_columns:`.
 
 workspaces:
-  - name: '1'
+  # This is the unique ID for the workspace. It's used in keybinding
+  # commands, and is also the label shown in 3rd-party apps (e.g. Zebar, YASB)
+  # if `display_name` is not provided.
+  - name: "1"
+
+    # Optional override for the workspace label used in 3rd-party apps.
+    # Does not need to be unique.
     display_name: "BSP"
-  - name: '2'
-    display_name: "Grid"
-  - name: '3'
-    display_name: "Rows"
-  - name: '4'
-    display_name: "Focus"
-  - name: '5'
-  - name: '6'
-  - name: '7'
-  - name: '8'
-  - name: '9'
+
+    # Optionally force the workspace on a specific monitor if it exists.
+    # 0 is your leftmost screen, 1 is the next one to the right, and so on.
+    bind_to_monitor: 0
+
+    # Optionally prevent workspace from being deactivated when empty.
+    keep_alive: false
+  - name: "2"
+  - name: "3"
+  - name: "4"
+  - name: "5"
+  - name: "6"
+  - name: "7"
+  - name: "8"
+  - name: "9"
 
 window_rules:
   - commands: ["ignore"]
@@ -248,6 +274,7 @@ window_rules:
       - window_process: { equals: "POWERPNT" }
         window_class: { not_regex: "PPTFrameClass" }
       - window_process: { equals: "CleanShot X" }
+      - window_class: { equals: "TWizardForm" }
 
 binding_modes:
   # When enabled, the focused window can be resized via arrow keys or HJKL.
@@ -313,17 +340,17 @@ keybindings:
     bindings: ["alt+v"]
 
   # Toggle live automatic layout for the focused workspace.
-  - commands: ['toggle-auto-layout']
-    bindings: ['alt+shift+v']
+  - commands: ["toggle-auto-layout"]
+    bindings: ["alt+shift+v"]
 
   # Select the next available layout in auto_layout.cycle. Live mode stays
   # unchanged; if enabled, the new selection is applied immediately.
-  - commands: ['cycle-auto-layout']
-    bindings: ['alt+ctrl+v']
+  - commands: ["cycle-auto-layout"]
+    bindings: ["alt+ctrl+v"]
 
   # Apply the workspace's currently selected layout once, leaving it manual.
-  - commands: ['apply-current-layout']
-    bindings: ['alt+shift+ctrl+v']
+  - commands: ["apply-current-layout"]
+    bindings: ["alt+shift+ctrl+v"]
 
   # Change focus from tiling windows -> floating -> fullscreen.
   - commands: ["wm-cycle-focus"]
