@@ -20,8 +20,9 @@ pub fn unmanage_window(
   state: &mut WmState,
 ) -> anyhow::Result<()> {
   let workspace = window.workspace();
-  // Create iterator of parent, grandparent, and great-grandparent.
-  let ancestors = window.ancestors().take(3).collect::<Vec<_>>();
+  // Keep the full path so deeply nested split containers can be normalized
+  // after the window is removed.
+  let ancestors = window.ancestors().collect::<Vec<_>>();
 
   // Get container to switch focus to after the window has been removed.
   let focus_target = state.focus_target_after_removal(&window.clone());

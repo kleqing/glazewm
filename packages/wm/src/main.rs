@@ -130,6 +130,12 @@ async fn start_wm(
   // Parse and validate user config.
   let mut config = UserConfig::new(config_path)?;
 
+  tracing::info!(
+    path = %config.path.display(),
+    initial_tiling_direction = ?config.value.initial_tiling_direction,
+    "Loaded config."
+  );
+
   // Add application icon to system tray.
   let mut tray = SystemTray::new(
     &config.path,
