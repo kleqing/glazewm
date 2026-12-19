@@ -114,14 +114,14 @@ general:
     enabled: true
 
     # Trigger for cursor jump:
-    # - 'monitor_focus': Jump when focus changes between monitors.
-    # - 'window_focus': Jump when focus changes between windows.
+    # - "monitor_focus": Jump when focus changes between monitors.
+    # - "window_focus": Jump when focus changes between windows.
     trigger: "monitor_focus"
 
   # How windows are hidden when switching workspaces:
-  # - 'cloak': (Windows-only) Recommended option for Windows.
-  # - 'hide': (Windows-only) Legacy option with stability issues in some apps.
-  # - 'place_in_corner': Always used on macOS.
+  # - "cloak": (Windows-only) Recommended option for Windows.
+  # - "hide": (Windows-only) Legacy option with stability issues in some apps.
+  # - "place_in_corner": Always used on macOS.
   hide_method: "cloak"
 
   # Whether to show windows from all workspaces in the native taskbar.
@@ -368,7 +368,7 @@ The `window_behavior` config option exists to customize the states that a window
 ```yaml
 window_behavior:
   # New windows are created in this state whenever possible.
-  # Allowed values: 'tiling', 'floating'.
+  # Allowed values: "tiling", "floating".
   initial_state: "tiling"
 
   # Insert new tiled windows beside the tiled window under the cursor.
@@ -424,8 +424,8 @@ auto_layout:
   per_workspace:
     "1":
       enabled: true
-      layout: master
-    "2": focus
+      layout: "master"
+    "2": "focus"
 ```
 
 Built-in layouts:
@@ -470,11 +470,11 @@ Named layouts are defined under `layout` and can be referenced anywhere a layout
 layout:
   focus:
     display_name: "Focus"
-    direction: horizontal
+    direction: "horizontal"
     children:
       - size: "60%"
       - size: "40%"
-        direction: vertical
+        direction: "vertical"
         children:
           - size: "50%"
           - size: "50%"

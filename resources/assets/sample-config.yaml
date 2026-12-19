@@ -1,19 +1,19 @@
 # Sets the initial tiling direction for new workspaces. This controls where
 # the first tiled window is placed relative to the focused window:
-# - 'horizontal': side by side (new window to the right).
-# - 'vertical': one above the other (new window below).
-# - 'default': picks 'horizontal' on landscape monitors and 'vertical' on
+# - "horizontal": side by side (new window to the right).
+# - "vertical": one above the other (new window below).
+# - "default": picks "horizontal" on landscape monitors and "vertical" on
 #   portrait monitors.
 initial_tiling_direction: "default"
 
 general:
   # Commands to run when the WM has started. This is useful for running a
   # script or launching another application.
-  # Example: ['shell-exec "C:\\Path\\To\\StartupScript.bat"']
+  # Example: ["shell-exec \"C:\\Path\\To\\StartupScript.bat\""]
   startup_commands: []
 
   # Commands to run just before the WM is shutdown.
-  # Example: ['shell-exec "C:\\Path\\To\\ShutdownScript.bat"']
+  # Example: ["shell-exec \"C:\\Path\\To\\ShutdownScript.bat\""]
   shutdown_commands: []
 
   # Commands to run after the WM config is reloaded.
@@ -31,21 +31,21 @@ general:
     enabled: true
 
     # Trigger for cursor jump:
-    # - 'monitor_focus': Jump when focus changes between monitors.
-    # - 'window_focus': Jump when focus changes between windows.
+    # - "monitor_focus": Jump when focus changes between monitors.
+    # - "window_focus": Jump when focus changes between windows.
     trigger: "monitor_focus"
 
   # How windows should be hidden when switching workspaces.
-  # - 'cloak': (Windows-only) Recommended option for Windows.
-  # - 'hide': (Windows-only) Legacy option for Windows. Has stability issues with some apps.
-  # - 'place_in_corner': Artifically hides the window by placing it in the corner of the
+  # - "cloak": (Windows-only) Recommended option for Windows.
+  # - "hide": (Windows-only) Legacy option for Windows. Has stability issues with some apps.
+  # - "place_in_corner": Artifically hides the window by placing it in the corner of the
   #   monitor. On macOS, this is always used instead of cloak/hide.
   hide_method: "cloak"
 
   # Affects which windows get shown in the native Windows taskbar. Has no
-  # effect if `hide_method: 'hide'`.
-  # - 'true': Show all windows (regardless of workspace).
-  # - 'false': Only show windows from the currently shown workspaces.
+  # effect if `hide_method: "hide"`.
+  # - "true": Show all windows (regardless of workspace).
+  # - "false": Only show windows from the currently shown workspaces.
   show_all_in_taskbar: false
 
   # Exclusive apps: When a window matching one of `apps` is focused, GlazeWM stops handling
@@ -54,7 +54,7 @@ general:
   # Each entry in `apps` can optionally set `display_name`, which is the
   # label shown in the system tray.
   # apps:
-  #   - window_title: { regex: '[Pp]icture.in.[Pp]icture' }
+  #   - window_title: { regex: "[Pp]icture.in.[Pp]icture" }
   #     display_name: "Picture in Picture"
   exclusive_apps:
     enabled: false
@@ -93,14 +93,14 @@ window_effects:
     # ** Exclusive to Windows 11 due to API limitations.
     corner_style:
       enabled: false
-      # Allowed values: 'square', 'rounded', 'small_rounded'.
+      # Allowed values: "square", "rounded", "small_rounded".
       style: "square"
 
     # Change the transparency of the window.
     transparency:
       enabled: false
-      # Can be something like '95%' or '0.95' for slightly transparent windows.
-      # '0' or '0%' is fully transparent (and, by consequence, unfocusable).
+      # Can be something like "95%" or "0.95" for slightly transparent windows.
+      # "0" or "0%" is fully transparent (and, by consequence, unfocusable).
       opacity: "95%"
 
   # Visual effects to apply to non-focused windows.
@@ -119,7 +119,7 @@ window_effects:
 
 window_behavior:
   # New windows are created in this state whenever possible.
-  # Allowed values: 'tiling', 'floating'.
+  # Allowed values: "tiling", "floating".
   initial_state: "tiling"
 
   # Insert new tiled windows beside the tiled window under the cursor. The
@@ -160,8 +160,8 @@ smart_direction:
 
   # Optional workspace-specific values override `enabled` above. For example:
   # per_workspace:
-  #   '1': true
-  #   '2': false
+  #   "1": true
+  #   "2": false
   per_workspace: {}
 
 auto_layout:
@@ -191,15 +191,15 @@ auto_layout:
   cycle:
     ["columns", "rows", "bsp", "spiral", "fibonacci", "master", "grid", "focus"]
 
-  # Initial per-workspace settings. A layout name (for example 'master')
+  # Initial per-workspace settings. A layout name (for example "master")
   # selects a layout while inheriting the global enabled value. An object can
   # override either setting; enabled: true starts that workspace in live mode.
   # Example:
   # per_workspace:
-  #   '1':
+  #   "1":
   #     enabled: true
-  #     layout: master
-  #   '2': focus
+  #     layout: "master"
+  #   "2": "focus"
   per_workspace: {}
 
 layout:
@@ -215,11 +215,11 @@ layout:
   # from the tray submenu to adopt the configured defaults for this workspace.
   focus:
     display_name: "Focus"
-    direction: horizontal
+    direction: "horizontal"
     children:
       - size: "60%"
       - size: "40%"
-        direction: vertical
+        direction: "vertical"
         children:
           - size: "50%"
           - size: "50%"
@@ -260,7 +260,7 @@ window_rules:
 
       # Ignore rules for various 3rd-party apps.
       - window_process: { equals: "PowerToys" }
-        window_class: { regex: 'HwndWrapper\[PowerToys\.PowerAccent.*?\]' }
+        window_class: { regex: "HwndWrapper\\[PowerToys\\.PowerAccent.*?\\]" }
       - window_title: { equals: "Command Palette" }
         window_class: { equals: "WinUIDesktopWin32WindowClass" }
       - window_process: { equals: "PowerToys" }
@@ -325,7 +325,7 @@ keybindings:
 
   # As an alternative to the resize keybindings above, resize mode enables
   # resizing via arrow keys or HJKL. The binding mode is defined above with
-  # the name 'resize'.
+  # the name "resize".
   - commands: ["wm-enable-binding-mode --name resize"]
     bindings: ["alt+r"]
 
