@@ -1,3 +1,5 @@
+#[cfg(target_os = "windows")]
+use std::path::Path;
 use std::{
   collections::{BTreeMap, HashMap},
   env, fs,
@@ -51,19 +53,155 @@ struct SavedWorkspaceLayoutState {
   smart_direction: bool,
 }
 
+/// Returns the platform-specific directory used for `GlazeWM` user files.
+///
+/// Windows uses `%USERPROFILE%/.config/glazewm`. macOS keeps the legacy
+/// `~/.glzr/glazewm` directory.
+pub fn default_config_dir() -> anyhow::Result<PathBuf> {
+  let home_dir =
+    home::home_dir().context("Unable to get home directory.")?;
+
+  #[cfg(target_os = "windows")]
+  {
+    Ok(home_dir.join(".config").join("glazewm"))
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    Ok(home_dir.join(".glzr").join("glazewm"))
+  }
+}
+
+/// Returns the legacy Windows config path used before the default
+/// directory moved to `%USERPROFILE%/.config/glazewm`.
+#[cfg(target_os = "windows")]
+fn legacy_config_path() -> anyhow::Result<PathBuf> {
+  Ok(
+    home::home_dir()
+      .context("Unable to get home directory.")?
+      .join(".glzr")
+      .join("glazewm")
+      .join("config.yaml"),
+  )
+}
+
+/// Resolves the default config path and migrates a legacy Windows config
+/// when needed.
+///
+/// If the new config does not exist but the legacy config does, the legacy
+/// config and its runtime layout state are copied to the new location. The
+/// legacy files are kept so that an older `GlazeWM` installation can still
+/// use them. If the copy fails, the legacy path is returned so the
+/// existing config is not lost.
+fn resolve_default_config_path() -> anyhow::Result<PathBuf> {
+  let config_path = default_config_dir()?.join("config.yaml");
+
+  #[cfg(target_os = "windows")]
+  {
+    let legacy_config_path = legacy_config_path()?;
+
+    if !config_path.exists() && legacy_config_path.exists() {
+      match migrate_legacy_config(&legacy_config_path, &config_path) {
+        Ok(()) => {
+          tracing::info!(
+            from = %legacy_config_path.display(),
+            to = %config_path.display(),
+            "Copied legacy config to the new default location."
+          );
+        }
+        Err(error) => {
+          tracing::warn!(
+            from = %legacy_config_path.display(),
+            to = %config_path.display(),
+            "Unable to copy legacy config: {error}. Using legacy config."
+          );
+          return Ok(legacy_config_path);
+        }
+      }
+    }
+  }
+
+  Ok(config_path)
+}
+
+/// Copies a legacy Windows config and its runtime layout state to the new
+/// default directory.
+#[cfg(target_os = "windows")]
+fn migrate_legacy_config(
+  legacy_config_path: &Path,
+  config_path: &Path,
+) -> anyhow::Result<()> {
+  let legacy_dir = legacy_config_path
+    .parent()
+    .context("Invalid legacy config path.")?;
+  let config_dir = config_path.parent().context("Invalid config path.")?;
+
+  fs::create_dir_all(config_dir).with_context(|| {
+    format!("Unable to create directory {}.", config_dir.display())
+  })?;
+
+  copy_file_atomically(legacy_config_path, config_path)?;
+
+  let legacy_state_path = legacy_dir.join("auto-layout-state.yaml");
+  let state_path = config_dir.join("auto-layout-state.yaml");
+
+  if legacy_state_path.exists() && !state_path.exists() {
+    if let Err(error) =
+      copy_file_atomically(&legacy_state_path, &state_path)
+    {
+      tracing::warn!(
+        path = %legacy_state_path.display(),
+        "Unable to copy auto layout state: {error}"
+      );
+    }
+  }
+
+  Ok(())
+}
+
+/// Copies a file via a temporary file so a failed copy does not leave a
+/// partially written destination file.
+#[cfg(target_os = "windows")]
+fn copy_file_atomically(
+  source: &Path,
+  destination: &Path,
+) -> anyhow::Result<()> {
+  let temp_path = destination.with_extension("yaml.tmp");
+
+  fs::copy(source, &temp_path).with_context(|| {
+    format!(
+      "Unable to copy {} to {}.",
+      source.display(),
+      temp_path.display()
+    )
+  })?;
+
+  if let Err(error) = fs::rename(&temp_path, destination) {
+    let _ = fs::remove_file(&temp_path);
+    return Err(error).with_context(|| {
+      format!(
+        "Unable to move {} to {}.",
+        temp_path.display(),
+        destination.display()
+      )
+    });
+  }
+
+  Ok(())
+}
+
 impl UserConfig {
   /// Creates an instance of `UserConfig`. Reads and validates the user
   /// config from the given path.
   ///
   /// Creates a new config file from sample if it doesn't exist.
   pub fn new(config_path: Option<PathBuf>) -> anyhow::Result<Self> {
-    let default_config_path = home::home_dir()
-      .context("Unable to get home directory.")?
-      .join(".glzr/glazewm/config.yaml");
-
-    let config_path = config_path
+    let config_path = match config_path
       .or_else(|| env::var("GLAZEWM_CONFIG_PATH").ok().map(PathBuf::from))
-      .unwrap_or(default_config_path);
+    {
+      Some(config_path) => config_path,
+      None => resolve_default_config_path()?,
+    };
 
     let (config_value, config_str) = Self::read(&config_path)?;
 
@@ -387,17 +525,7 @@ impl UserConfig {
           let is_process_match = match_config
             .window_process
             .as_ref()
-            .is_none_or(|match_type| {
-              // TODO: Temp fix for matching Zebar on both platforms with
-              // the same process name. Consider using lowercase for every
-              // `equals` match type.
-              if window_process == "Zebar" {
-                match_type.is_match("Zebar")
-                  || match_type.is_match("zebar")
-              } else {
-                match_type.is_match(&window_process)
-              }
-            });
+            .is_none_or(|match_type| match_type.is_match(&window_process));
 
           let is_class_match = {
             #[cfg(target_os = "windows")]
@@ -593,13 +721,8 @@ fn matches_window_config(
       .window_process
       .as_ref()
       .is_none_or(|match_type| {
-        process_name.is_some_and(|process_name| {
-          if process_name == "Zebar" {
-            match_type.is_match("Zebar") || match_type.is_match("zebar")
-          } else {
-            match_type.is_match(process_name)
-          }
-        })
+        process_name
+          .is_some_and(|process_name| match_type.is_match(process_name))
       });
 
   let is_class_match =

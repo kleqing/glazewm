@@ -32,11 +32,11 @@ GlazeWM lets you easily organize windows and adjust their layout on the fly by u
 - Multi-monitor support
 - Customizable rules for specific windows
 - Easy one-click installation
-- Integration with [Zebar](https://github.com/glzr-io/zebar) as a status bar
+- Standalone application with no external companion apps required
 
 ## Installation
 
-**The latest version of GlazeWM is downloadable via [releases](https://github.com/glzr-io/GlazeWM/releases).** Zebar can optionally be installed as well via a checkbox during installation.
+**The latest version of GlazeWM is downloadable via [releases](https://github.com/glzr-io/GlazeWM/releases).**
 
 GlazeWM is also available through several package managers:
 
@@ -75,7 +75,7 @@ Below is a cheat sheet of all available commands and their default keybindings.
 
 ## Config documentation
 
-The [default config](https://github.com/glzr-io/glazewm/blob/main/resources/assets/sample-config.yaml) file is generated at `%userprofile%\.glzr\glazewm\config.yaml`.
+The [default config](https://github.com/glzr-io/glazewm/blob/main/resources/assets/sample-config.yaml) file is generated at `%userprofile%\.config\glazewm\config.yaml` on Windows and `~/.glzr/glazewm/config.yaml` on macOS. An existing Windows config at `%userprofile%\.glzr\glazewm\config.yaml` is copied to the new location on first launch; the legacy file is kept.
 
 To use a different config file location, you can launch the GlazeWM executable with the CLI argument `--config="..."`, like so:
 
@@ -251,7 +251,7 @@ Workspaces need to be predefined via the `workspaces` property in the config fil
 ```yaml
 workspaces:
   # This is the unique ID for the workspace. It's used in keybinding
-  # commands, and is also the label shown in 3rd-party apps (e.g. Zebar) if
+  # commands, and is also the label shown in 3rd-party apps if
   # `display_name` is not provided.
   - name: "1"
 
@@ -282,9 +282,6 @@ window_rules:
 
   - commands: ["ignore"]
     match:
-      # Ignores any Zebar windows.
-      - window_process: { equals: "zebar" }
-
       # Ignores picture-in-picture windows for browsers.
       # Note that *both* the title and class must match for the rule to run.
       - window_title: { regex: "[Pp]icture.in.[Pp]icture" }
