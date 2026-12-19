@@ -10,8 +10,8 @@ use crate::{
     workspace::queue_auto_reflow,
   },
   models::{
-    Container, Monitor, NativeWindowProperties, NonTilingWindow,
-    TilingWindow, WindowContainer,
+    Container, NativeWindowProperties, NonTilingWindow, SplitContainer,
+    TilingContainer, TilingWindow, WindowContainer,
   },
   traits::{CommonGetters, PositionGetters, WindowGetters},
   user_config::UserConfig,
@@ -174,19 +174,46 @@ fn create_window(
     .context("No nearest workspace.")?;
 
   let gaps_config = config.value.gaps.clone();
-  let window_state =
-    window_state_to_create(&native_properties, &nearest_monitor, config)?;
+  let window_state = window_state_to_create(&native_properties, config)?;
 
   // Attach the new window as the first child of the target parent (if
   // provided), otherwise, add as a sibling of the focused container.
+  let has_explicit_target = target_parent.is_some();
   let (mut target_parent, mut target_index) = match target_parent {
     Some(parent) => (parent, 0),
     None => insertion_target(&window_state, state)?,
   };
 
+  let cursor_insertion_applied = if !has_explicit_target
+    && window_state == WindowState::Tiling
+    && config.value.window_behavior.cursor_based_insertion
+  {
+    if let Some((target, direction, child_index)) =
+      cursor_insertion_target(state, &native_window)?
+    {
+      let split_parent = target.parent().context("No parent.")?;
+      let split = SplitContainer::new(direction, gaps_config.clone());
+
+      crate::commands::container::wrap_in_split_container(
+        &split,
+        &split_parent,
+        &[target],
+      )?;
+
+      target_parent = split.into();
+      target_index = child_index;
+      true
+    } else {
+      false
+    }
+  } else {
+    false
+  };
+
   if window_state == WindowState::Tiling {
     if let Some(workspace) = target_parent.workspace() {
-      if workspace.smart_direction_enabled()
+      if !cursor_insertion_applied
+        && workspace.smart_direction_enabled()
         && !workspace.auto_layout_enabled()
         && target_index > 0
       {
@@ -302,43 +329,121 @@ fn create_window(
   Ok(window_container)
 }
 
+/// Finds a tiling window under the cursor and returns the split direction
+/// and child index for inserting a new window beside it.
+fn cursor_insertion_target(
+  state: &WmState,
+  new_window: &NativeWindow,
+) -> anyhow::Result<
+  Option<(TilingContainer, wm_common::TilingDirection, usize)>,
+> {
+  let Ok(cursor_position) = state.dispatcher.cursor_position() else {
+    return Ok(None);
+  };
+
+  let Some(cursor_monitor) = state.monitor_at_point(&cursor_position)
+  else {
+    return Ok(None);
+  };
+  let Some(cursor_workspace) = cursor_monitor.displayed_workspace() else {
+    return Ok(None);
+  };
+
+  let Ok(Some(native_window_under_cursor)) =
+    state.dispatcher.window_from_point(&cursor_position)
+  else {
+    return Ok(None);
+  };
+
+  let target = if native_window_under_cursor.id() == new_window.id() {
+    // A newly created native window can already cover the cursor before it
+    // has been attached to the container tree. In that case, use the
+    // existing tiling geometry below it as the insertion target.
+    let floating_window_under_cursor =
+      state.windows().into_iter().any(|window| {
+        window.state() != WindowState::Tiling
+          && window.workspace().is_some_and(|workspace| {
+            workspace.id() == cursor_workspace.id()
+          })
+          && window
+            .to_rect()
+            .is_ok_and(|rect| rect.contains_point(&cursor_position))
+      });
+    if floating_window_under_cursor {
+      return Ok(None);
+    }
+
+    let workspace_container: Container = cursor_workspace.clone().into();
+    state
+      .containers_at_point(&workspace_container, &cursor_position)
+      .into_iter()
+      .filter(Container::is_tiling_window)
+      .max_by_key(|container| container.ancestors().count())
+  } else {
+    let Some(window) =
+      state.window_from_native(&native_window_under_cursor)
+    else {
+      return Ok(None);
+    };
+    let target: Container = window.into();
+    target.is_tiling_window().then_some(target)
+  };
+  let Some(target) = target else {
+    return Ok(None);
+  };
+
+  let Some(target_workspace) = target.workspace() else {
+    return Ok(None);
+  };
+
+  // Auto layout controls placement for its workspace, so cursor insertion
+  // only applies when the target workspace is in manual layout mode.
+  if target_workspace.id() != cursor_workspace.id()
+    || target_workspace.auto_layout_enabled()
+  {
+    return Ok(None);
+  }
+
+  let rect = target.to_rect()?;
+  let center = rect.center_point();
+  let horizontal_offset =
+    (i64::from(cursor_position.x) - i64::from(center.x)).abs();
+  let vertical_offset =
+    (i64::from(cursor_position.y) - i64::from(center.y)).abs();
+  let is_horizontal_split = i128::from(horizontal_offset)
+    * i128::from(rect.height().max(1))
+    >= i128::from(vertical_offset) * i128::from(rect.width().max(1));
+
+  let (direction, child_index) = if is_horizontal_split {
+    (
+      wm_common::TilingDirection::Horizontal,
+      if cursor_position.x >= center.x { 1 } else { 0 },
+    )
+  } else {
+    (
+      wm_common::TilingDirection::Vertical,
+      if cursor_position.y >= center.y { 1 } else { 0 },
+    )
+  };
+
+  Ok(Some((
+    target.as_tiling_container()?,
+    direction,
+    child_index,
+  )))
+}
+
 /// Gets the initial state for a window based on its native state.
 ///
-/// Note that maximized windows are initialized as tiling.
+/// Minimized windows stay minimized, and windows that can't be resized are
+/// initialized as floating. All other windows use the configured initial
+/// state, regardless of their initial frame size.
 fn window_state_to_create(
   native_properties: &NativeWindowProperties,
-  nearest_monitor: &Monitor,
   config: &UserConfig,
 ) -> anyhow::Result<WindowState> {
   if native_properties.is_minimized {
     return Ok(WindowState::Minimized);
-  }
-
-  let nearest_workspace = nearest_monitor
-    .displayed_workspace()
-    .context("No workspace.")?;
-
-  // Only initialize as fullscreen if the window *exceeds* the workspace
-  // bounds (due to the 1px inset).
-  //
-  // For example, with 0px outer gaps and a window that covers the entire
-  // workspace, it would still not be initialized as fullscreen. The window
-  // needs to be within the workspace's outer gaps by at least 1px on each
-  // side.
-  if !native_properties.is_maximized
-    && native_properties
-      .frame
-      .inset(1)
-      .contains_rect(&nearest_workspace.max_workspace_rect()?)
-  {
-    return Ok(WindowState::Fullscreen(
-      config
-        .value
-        .window_behavior
-        .state_defaults
-        .fullscreen
-        .clone(),
-    ));
   }
 
   // Initialize windows that can't be resized as floating.

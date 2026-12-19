@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use wm_platform::{
   Color, CornerStyle, Key, Keybinding, LengthUnit, LengthValue,
-  OpacityValue, RectDelta,
+  OpacityValue, Rect, RectDelta,
 };
 
-use crate::app_command::InvokeCommand;
+use crate::{app_command::InvokeCommand, TilingDirection};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all(serialize = "camelCase"))]
@@ -14,6 +14,8 @@ pub struct ParsedConfig {
   pub binding_modes: Vec<BindingModeConfig>,
   pub gaps: GapsConfig,
   pub general: GeneralConfig,
+  /// Initial split direction for new workspaces.
+  pub initial_tiling_direction: InitialTilingDirection,
   pub auto_layout: AutoLayoutConfig,
   pub smart_direction: SmartDirectionConfig,
   pub layout: BTreeMap<String, LayoutNodeConfig>,
@@ -22,6 +24,43 @@ pub struct ParsedConfig {
   pub window_effects: WindowEffectsConfig,
   pub window_rules: Vec<WindowRuleConfig>,
   pub workspaces: Vec<WorkspaceConfig>,
+}
+
+/// Initial split direction to use when a workspace is created.
+#[derive(
+  Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum InitialTilingDirection {
+  /// Choose horizontal or vertical based on the target monitor's
+  /// orientation.
+  #[default]
+  Default,
+  /// Place the first pair of tiled windows side by side.
+  Horizontal,
+  /// Place the first pair of tiled windows one above the other.
+  Vertical,
+}
+
+impl InitialTilingDirection {
+  /// Resolves the tiling direction for a monitor with the given rect.
+  ///
+  /// `Default` picks `Vertical` for portrait monitors and `Horizontal` for
+  /// landscape monitors. Explicit values are returned unchanged.
+  #[must_use]
+  pub fn resolve(self, monitor_rect: &Rect) -> TilingDirection {
+    match self {
+      Self::Default => {
+        if monitor_rect.height() > monitor_rect.width() {
+          TilingDirection::Vertical
+        } else {
+          TilingDirection::Horizontal
+        }
+      }
+      Self::Horizontal => TilingDirection::Horizontal,
+      Self::Vertical => TilingDirection::Vertical,
+    }
+  }
 }
 
 /// Runtime layout defaults and workspace-specific overrides.
@@ -567,6 +606,11 @@ pub struct WindowBehaviorConfig {
   /// New windows are created in this state whenever possible.
   pub initial_state: InitialWindowState,
 
+  /// Whether new tiling windows are inserted beside the tiling window
+  /// under the cursor when the target workspace is not using a live auto
+  /// layout.
+  pub cursor_based_insertion: bool,
+
   /// Sets the default options for when a new window is created. This also
   /// changes the defaults for when the state change commands, like
   /// `set_floating`, are used without any flags.
@@ -879,5 +923,44 @@ where
   #[cfg(not(target_os = "macos"))]
   {
     Ok(method)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn resolves_explicit_tiling_directions() {
+    let landscape = Rect::from_xy(0, 0, 1920, 1080);
+
+    assert_eq!(
+      InitialTilingDirection::Horizontal.resolve(&landscape),
+      TilingDirection::Horizontal
+    );
+    assert_eq!(
+      InitialTilingDirection::Vertical.resolve(&landscape),
+      TilingDirection::Vertical
+    );
+  }
+
+  #[test]
+  fn resolves_default_tiling_direction_from_monitor_shape() {
+    let landscape = Rect::from_xy(0, 0, 1920, 1080);
+    let portrait = Rect::from_xy(0, 0, 1080, 1920);
+    let square = Rect::from_xy(0, 0, 1080, 1080);
+
+    assert_eq!(
+      InitialTilingDirection::Default.resolve(&landscape),
+      TilingDirection::Horizontal
+    );
+    assert_eq!(
+      InitialTilingDirection::Default.resolve(&portrait),
+      TilingDirection::Vertical
+    );
+    assert_eq!(
+      InitialTilingDirection::Default.resolve(&square),
+      TilingDirection::Horizontal
+    );
   }
 }

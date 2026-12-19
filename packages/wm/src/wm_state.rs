@@ -23,7 +23,9 @@ use crate::{
     WindowContainer, Workspace, WorkspaceTarget,
   },
   pending_sync::PendingSync,
-  traits::{CommonGetters, PositionGetters, WindowGetters},
+  traits::{
+    CommonGetters, PositionGetters, TilingDirectionGetters, WindowGetters,
+  },
   user_config::UserConfig,
 };
 
@@ -138,6 +140,28 @@ impl WmState {
           config,
         )?;
       }
+    }
+
+    // Window rules and tree cleanup can alter the workspace root direction
+    // while startup windows are being managed. Reapply the configured
+    // initial direction after the startup tree has been assembled.
+    for workspace in self.workspaces() {
+      if workspace.auto_layout_enabled() {
+        continue;
+      }
+
+      let monitor = workspace
+        .monitor()
+        .context("Workspace has no monitor during initialization.")?;
+      workspace.set_tiling_direction(
+        config
+          .value
+          .initial_tiling_direction
+          .resolve(&monitor.to_rect()?),
+      );
+      self
+        .pending_sync
+        .queue_containers_to_redraw(workspace.tiling_children());
     }
 
     let container_to_focus = focused_window
