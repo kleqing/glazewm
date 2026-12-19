@@ -55,7 +55,7 @@ general:
   # label shown in the system tray.
   # apps:
   #   - window_title: { regex: '[Pp]icture.in.[Pp]icture' }
-  #     display_name: Picture in Picture
+  #     display_name: "Picture in Picture"
   exclusive_apps:
     enabled: false
     bindings: ["alt+e"]
@@ -214,7 +214,7 @@ layout:
   # Config reload keeps runtime selections; use Auto layout > Reset to config
   # from the tray submenu to adopt the configured defaults for this workspace.
   focus:
-    display_name: Focus
+    display_name: "Focus"
     direction: horizontal
     children:
       - size: "60%"

@@ -150,9 +150,9 @@ general:
     enabled: false
     bindings: ["alt+e"]
     apps:
-      - display_name: Genshin Impact
+      - display_name: "Genshin Impact"
         window_process: { equals: "GenshinImpact" }
-      - display_name: Picture in Picture
+      - display_name: "Picture in Picture"
         window_title: { regex: "[Pp]icture.in.[Pp]icture" }
         window_class: { regex: "Chrome_WidgetWin_1|MozillaDialogClass" }
 ```
@@ -469,7 +469,7 @@ Named layouts are defined under `layout` and can be referenced anywhere a layout
 ```yaml
 layout:
   focus:
-    display_name: Focus
+    display_name: "Focus"
     direction: horizontal
     children:
       - size: "60%"
