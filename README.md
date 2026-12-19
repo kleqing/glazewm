@@ -49,6 +49,8 @@ Help fix something that annoys you, or add a feature you've been wanting for a l
 
 Local development and guidelines are available in the [contributing guide](https://github.com/kleqing/glazewm/blob/main/CONTRIBUTING.md).
 
+GlazeWM was originally created by Glzr Software Pte. Ltd. ([glzr-io/glazewm](https://github.com/glzr-io/glazewm)). This fork keeps the original GPL-3 license and copyright notices.
+
 ## Default keybindings
 
 On the first launch of GlazeWM, a default configuration can optionally be generated.

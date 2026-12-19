@@ -3,7 +3,7 @@
     Name="GlazeWM"
     Version="$(var.VERSION_NUMBER)"
     UpgradeCode="ef0f849b-d90d-4647-bb26-730c6fce5f9e"
-    Manufacturer="Glzr Software Pte. Ltd."
+    Manufacturer="kleqing"
     Language="1033"
     Scope="perMachine"
   >

@@ -4,7 +4,7 @@
   xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
   <Bundle Name="GlazeWM" Version="$(var.VERSION_NUMBER)"
     UpgradeCode="f57adff3-4521-4a6b-87b1-d34a7d9bae1e"
-    Manufacturer="Glzr Software Pte. Ltd."
+    Manufacturer="kleqing"
     DisableModify="yes"
     DisableRemove="yes"
     IconSourceFile="resources/assets/icon.ico"
