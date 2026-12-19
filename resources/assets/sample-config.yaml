@@ -9,11 +9,11 @@ initial_tiling_direction: "default"
 general:
   # Commands to run when the WM has started. This is useful for running a
   # script or launching another application.
-  # Example: ['shell-exec zebar']
+  # Example: ['shell-exec "C:\\Path\\To\\StartupScript.bat"']
   startup_commands: []
 
   # Commands to run just before the WM is shutdown.
-  # Example: ['shell-exec taskkill /IM zebar.exe /F']
+  # Example: ['shell-exec "C:\\Path\\To\\ShutdownScript.bat"']
   shutdown_commands: []
 
   # Commands to run after the WM config is reloaded.
@@ -228,8 +228,8 @@ layout:
 
 workspaces:
   # This is the unique ID for the workspace. It's used in keybinding
-  # commands, and is also the label shown in 3rd-party apps (e.g. Zebar, YASB)
-  # if `display_name` is not provided.
+  # commands, and is also the label shown in 3rd-party apps if `display_name`
+  # is not provided.
   - name: "1"
 
     # Optional override for the workspace label used in 3rd-party apps.
