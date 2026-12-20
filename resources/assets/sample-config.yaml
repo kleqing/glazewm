@@ -184,9 +184,10 @@ auto_layout:
   # Initial enabled state for workspaces without a per-workspace override.
   enabled: false
 
-  # Layout selected by default. Built-ins include columns, rows, bsp, spiral,
-  # fibonacci, master, centered_master, right_main, bottom_stack, and grid.
-  # `dwindle` is accepted as an alias for `bsp`; prefer `bsp` in new configs.
+  # Layout selected by default. Built-ins include "columns", "rows", "bsp",
+  # "spiral", "fibonacci", "master", "centered_master", "right_main",
+  # "bottom_stack", and "grid".
+  # "dwindle" is accepted as an alias for "bsp"; prefer "bsp" in new configs.
   # Spiral uses a constant ~62/38 split at each step. Fibonacci alternates
   # ~62/38 and ~38/62 splits, so the window regions shrink in a different rhythm.
   # A custom name can be selected here as well.

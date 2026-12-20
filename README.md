@@ -409,7 +409,7 @@ auto_layout:
   enabled: false
 
   # Layout used by default. Can be a built-in layout or a custom layout from
-  # `layout`. `dwindle` is accepted as an alias for `bsp`.
+  # `layout`. "dwindle" is accepted as an alias for "bsp".
   default: "bsp"
 
   # Save runtime layout choices to `auto-layout-state.yaml` beside this file
