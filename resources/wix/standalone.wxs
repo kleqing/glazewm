@@ -38,7 +38,7 @@
     <CustomAction
       Id="SetCreateStartupTask"
       Property="CreateStartupTask"
-      Value="&quot;schtasks.exe&quot; /Create /TN &quot;GlazeWM&quot; /TR &quot;'[INSTALLFOLDER]glazewm.exe'&quot; /SC ONLOGON /RL HIGHEST /RU &quot;[%USERDOMAIN]\[%USERNAME%]&quot; /IT /F"
+      Value="&quot;schtasks.exe&quot; /Create /TN &quot;GlazeWM&quot; /TR &quot;'[INSTALLFOLDER]glazewm.exe'&quot; /SC ONLOGON /RL HIGHEST /RU &quot;[%USERDOMAIN]\[%USERNAME]&quot; /IT /F"
     />
     <CustomAction
       Id="CreateStartupTask"
