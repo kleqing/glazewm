@@ -18,7 +18,6 @@ jobs:
   build:
     uses: ./.github/workflows/build.yaml
     with:
-      enable_ui_access: true
       version_number: ${{ inputs.version_number }}
 
   package-windows:

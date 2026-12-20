@@ -23,6 +23,67 @@
     <!-- Enable CAB embed, otherwise, a separate .cab file is created. -->
     <MediaTemplate EmbedCab="yes" />
 
+    <!--
+      GlazeWM must run elevated to receive keyboard input while elevated
+      windows are focused. Create a Task Scheduler task for the installing
+      user so GlazeWM starts elevated at logon without a UAC prompt, and
+      remove it on uninstall. The deferred actions run as SYSTEM; the
+      current user is captured when the immediate action runs.
+    -->
+    <?if $(sys.BUILDARCH) = "arm64"?>
+    <?define UtilCABinary = "Wix4UtilCA_A64" ?>
+    <?else?>
+    <?define UtilCABinary = "Wix4UtilCA_X64" ?>
+    <?endif?>
+    <CustomAction
+      Id="SetCreateStartupTask"
+      Property="CreateStartupTask"
+      Value="&quot;schtasks.exe&quot; /Create /TN &quot;GlazeWM&quot; /TR &quot;'[INSTALLFOLDER]glazewm.exe'&quot; /SC ONLOGON /RL HIGHEST /RU &quot;[%USERDOMAIN]\[%USERNAME%]&quot; /IT /F"
+    />
+    <CustomAction
+      Id="CreateStartupTask"
+      BinaryRef="$(var.UtilCABinary)"
+      DllEntry="WixQuietExec"
+      Execute="deferred"
+      Impersonate="no"
+      Return="check"
+    />
+    <CustomAction
+      Id="SetDeleteStartupTask"
+      Property="DeleteStartupTask"
+      Value="&quot;schtasks.exe&quot; /Delete /TN &quot;GlazeWM&quot; /F"
+    />
+    <CustomAction
+      Id="DeleteStartupTask"
+      BinaryRef="$(var.UtilCABinary)"
+      DllEntry="WixQuietExec"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore"
+    />
+    <InstallExecuteSequence>
+      <Custom
+        Action="SetCreateStartupTask"
+        Before="CreateStartupTask"
+        Condition="NOT REMOVE"
+      />
+      <Custom
+        Action="CreateStartupTask"
+        Before="InstallFinalize"
+        Condition="NOT REMOVE"
+      />
+      <Custom
+        Action="SetDeleteStartupTask"
+        Before="DeleteStartupTask"
+        Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
+      />
+      <Custom
+        Action="DeleteStartupTask"
+        Before="InstallFinalize"
+        Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
+      />
+    </InstallExecuteSequence>
+
 		<UIRef Id="Custom_UI" />
 
     <!-- User input variables for whether to install shortcuts. -->

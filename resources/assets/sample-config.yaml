@@ -1,3 +1,16 @@
+# NOTE: On Windows, GlazeWM runs with administrator privileges.
+#
+# Windows blocks non-elevated processes from receiving global keyboard input
+# while an elevated window is focused (User Interface Privilege Isolation).
+# GlazeWM elevates at launch so keybindings keep working on top of elevated
+# windows (e.g. Task Manager or installers). The installer creates a Task
+# Scheduler task named "GlazeWM" that starts it elevated at logon without a
+# UAC prompt; the tray menu "Run on system startup" toggles that task.
+#
+# Because GlazeWM runs elevated, every program it launches (startup_commands,
+# shutdown_commands, config_reload_commands, shell-exec, etc.) also runs
+# elevated. Only run commands and scripts you trust.
+
 # Sets the initial tiling direction for new workspaces. This controls where
 # the first tiled window is placed relative to the focused window:
 # - "horizontal": side by side (new window to the right).

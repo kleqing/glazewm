@@ -11,15 +11,11 @@ default-run = "glazewm"
 name = "glazewm"
 path = "src/main.rs"
 
-[features]
-ui_access = []
-
 [build-dependencies]
 tauri-winres = { workspace = true }
 
 [dependencies]
 anyhow = { workspace = true }
-auto-launch = "0.5"
 ambassador = "0.4"
 clap = { workspace = true }
 enum-as-inner = "0.6"
@@ -42,6 +38,9 @@ wm-common = { path = "../wm-common" }
 wm-ipc-client = { path = "../wm-ipc-client" }
 wm-macros = { workspace = true }
 wm-platform = { path = "../wm-platform" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+auto-launch = "0.5"
 
 [dev-dependencies]
 bon = "3"

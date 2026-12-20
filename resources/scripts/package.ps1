@@ -49,6 +49,29 @@ function SignFiles() {
   ExitOnError
 }
 
+function Test-ValidExeArtifacts() {
+  param(
+    [Parameter(Mandatory)]
+    [string]$ExePath,
+    [Parameter(Mandatory)]
+    [string[]]$RequiredPaths
+  )
+
+  if (($RequiredPaths | Where-Object { !(Test-Path $_) }).Count -gt 0) {
+    return $false
+  }
+
+  $versionInfo = (Get-Item $ExePath).VersionInfo
+  if ($versionInfo.ProductVersion -ne "$VersionNumber.0") {
+    return $false
+  }
+
+  $manifest = [Text.Encoding]::ASCII.GetString(
+    [IO.File]::ReadAllBytes($ExePath)
+  )
+  return $manifest.Contains('requireAdministrator')
+}
+
 function BuildExes() {
   # Rust targets to build for (x64 and arm64).
   $rustTargets = @("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc")
@@ -63,11 +86,11 @@ function BuildExes() {
     $requiredExes = @("glazewm.exe", "glazewm-cli.exe", "glazewm-watcher.exe")
     $sourcePaths = $requiredExes | ForEach-Object { "$sourceDir/$_" }
 
-    # Build for the target if the executables do not exist.
-    if (($sourcePaths | Where-Object { !(Test-Path $_) }).Count -gt 0) {
-      Write-Output "Build artifact not found for target '$target'. Building now..."
+    # Build when artifacts are missing, stale, or not elevated.
+    if (!(Test-ValidExeArtifacts -ExePath "$sourceDir/glazewm.exe" -RequiredPaths $sourcePaths)) {
+      Write-Output "Build artifact not found or outdated for target '$target'. Building now..."
 
-      cargo build --locked --release --workspace --target $target --features ui_access
+      cargo build --locked --release --workspace --target $target
       ExitOnError
 
       Write-Output "Build completed successfully for target '$target'."

@@ -6,7 +6,6 @@ use std::{
 };
 
 use anyhow::Context;
-use auto_launch::AutoLaunch;
 use tokio::sync::mpsc;
 use tray_icon::{
   menu::{
@@ -18,6 +17,8 @@ use tray_icon::{
 #[cfg(target_os = "windows")]
 use wm_platform::DispatcherExtWindows;
 use wm_platform::{Dispatcher, ThreadBound};
+
+use crate::startup;
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 enum TrayMenuId {
@@ -165,13 +166,11 @@ impl SystemTray {
       }
     }));
 
-    let run_on_startup_enabled = Arc::new(Mutex::new(
-      auto_launch_instance()
-        .and_then(|auto_launch| {
-          auto_launch.is_enabled().map_err(Into::into)
-        })
-        .unwrap_or(false),
-    ));
+    let startup_enabled = startup::is_enabled().unwrap_or_else(|err| {
+      tracing::warn!("Failed to read startup setting: {err}");
+      false
+    });
+    let run_on_startup_enabled = Arc::new(Mutex::new(startup_enabled));
 
     let (
       tray_icon,
@@ -181,7 +180,7 @@ impl SystemTray {
     ) = dispatcher.dispatch_sync(|| {
       Self::create_tray_icon(
         *animations_enabled.lock().unwrap(),
-        *run_on_startup_enabled.lock().unwrap(),
+        startup_enabled,
         &layout_choices,
       )
       .map(
@@ -630,15 +629,13 @@ impl SystemTray {
       }
       TrayMenuId::RunOnStartup => {
         let mut run_on_startup_enabled =
-          run_on_startup_enabled.lock().unwrap();
+          run_on_startup_enabled.lock().map_err(|_| {
+            anyhow::anyhow!("Run on startup state lock poisoned.")
+          })?;
 
-        if *run_on_startup_enabled {
-          auto_launch_instance()?.disable()?;
-        } else {
-          auto_launch_instance()?.enable()?;
-        }
-
-        *run_on_startup_enabled = !*run_on_startup_enabled;
+        let enabled = !*run_on_startup_enabled;
+        startup::set_enabled(enabled)?;
+        *run_on_startup_enabled = enabled;
         Ok(())
       }
       TrayMenuId::Exit => {
@@ -647,21 +644,6 @@ impl SystemTray {
       }
     }
   }
-}
-
-/// Creates a new [`AutoLaunch`] instance for managing auto-launch at
-/// system startup.
-fn auto_launch_instance() -> anyhow::Result<AutoLaunch> {
-  let exe_path = std::env::current_exe()?.to_string_lossy().to_string();
-  let args: [&str; 0] = [];
-
-  #[cfg(target_os = "windows")]
-  let instance = AutoLaunch::new("GlazeWM", &exe_path, &args);
-
-  #[cfg(target_os = "macos")]
-  let instance = AutoLaunch::new("GlazeWM", &exe_path, false, &args);
-
-  Ok(instance)
 }
 
 /// Truncates tray text so long configured selector values fit in the menu.

@@ -41,6 +41,8 @@ GlazeWM lets you easily organize windows and adjust their layout on the fly by u
 
 The installer is standalone and only installs GlazeWM (no companion apps are required or bundled).
 
+On Windows, the installer requests administrator privileges and installs per machine into `C:\Program Files\glzr.io\GlazeWM`. GlazeWM also runs elevated at all times so its low-level keyboard hook keeps working while elevated windows are focused (Windows UIPI blocks non-elevated keyboard input in that case). To start at logon without a UAC prompt, the installer creates a Task Scheduler task named `GlazeWM` that runs elevated for the installing user; the installer removes this task on uninstall. Because GlazeWM is elevated, programs launched by `startup_commands`, `shutdown_commands`, `config_reload_commands`, and `shell-exec` are elevated as well — only run trusted commands. The generated default config starts with a note explaining this.
+
 > Note: this fork publishes Windows releases only. Package-manager packages (Winget, Chocolatey, Scoop) track upstream GlazeWM and are not maintained for this fork.
 
 ## Contributing
@@ -87,6 +89,8 @@ setx GLAZEWM_CONFIG_PATH "C:\<PATH_TO_CONFIG>\config.yaml"
 With the benefit of using a custom path being that you can choose a different name for the config file, such as `glazewm.yaml`.
 
 Error logs are written to `errors.log` in the same platform config directory (`%USERPROFILE%\.config\glazewm\errors.log` on Windows, `~/.glzr/glazewm/errors.log` on macOS). The generated default config contains comments explaining every option.
+
+> On Windows, GlazeWM runs as administrator; see [Installation](#installation) for why and for the Task Scheduler task used at logon. Commands run by GlazeWM (including `startup_commands`, `shutdown_commands`, `config_reload_commands`, and `shell-exec`) inherit administrator privileges.
 
 ### Config: General
 
@@ -508,7 +512,7 @@ binding_modes:
 
 **Q: How do I run GlazeWM on startup?**
 
-Right-click the GlazeWM icon in the system tray and select "Run on system startup".
+On Windows, the installer creates a Task Scheduler task named `GlazeWM` that starts GlazeWM elevated at logon without a UAC prompt. Right-click the GlazeWM icon in the system tray and toggle "Run on system startup" to remove or recreate that task. On macOS, the same tray menu item toggles launching GlazeWM at login.
 
 **Q: How can I create `<insert layout>`?**
 

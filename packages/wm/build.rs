@@ -4,28 +4,13 @@ fn main() {
   println!("cargo:rerun-if-env-changed=VERSION_NUMBER");
   let mut res = tauri_winres::WindowsResource::new();
 
-  // When the `ui_access` feature is enabled, the `uiAccess` attribute is
-  // set to `true`. UIAccess is disabled by default because it requires the
-  // application to be signed and installed in a secure location.
-  let ui_access = {
-    #[cfg(feature = "ui_access")]
-    {
-      "true"
-    }
-    #[cfg(not(feature = "ui_access"))]
-    {
-      "false"
-    }
-  };
-
-  // Conditionally enable UIAccess, which grants privilege to set the
-  // foreground window and to set the position of elevated windows.
-  //
-  // Ref: https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/user-account-control-only-elevate-uiaccess-applications-that-are-installed-in-secure-locations
+  // Run elevated on Windows. The low-level keyboard hook used for
+  // keybindings is subject to UIPI, so it only receives input while
+  // elevated windows are focused when GlazeWM itself runs as
+  // administrator.
   //
   // Additionally, declare support for per-monitor DPI awareness.
-  let manifest_str = format!(
-    r#"
+  let manifest_str = r#"
 <assembly
   xmlns="urn:schemas-microsoft-com:asm.v1"
   manifestVersion="1.0"
@@ -34,7 +19,7 @@ fn main() {
   <asmv3:trustInfo>
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="asInvoker" uiAccess="{ui_access}" />
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </asmv3:trustInfo>
@@ -49,10 +34,9 @@ fn main() {
     </windowsSettings>
   </asmv3:application>
 </assembly>
-"#
-  );
+"#;
 
-  res.set_manifest(&manifest_str);
+  res.set_manifest(manifest_str);
   res.set_icon("../../resources/assets/icon.ico");
 
   // Set language to English (US).
