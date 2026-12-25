@@ -16,7 +16,7 @@ use crate::{
   },
   events::handle_window_moved_or_resized_end,
   models::{Monitor, NonTilingWindow, WindowContainer},
-  traits::{CommonGetters, WindowGetters},
+  traits::{CommonGetters, PositionGetters, WindowGetters},
   user_config::UserConfig,
   wm_state::WmState,
 };
@@ -350,11 +350,59 @@ pub fn handle_window_moved_or_resized(
           )?;
         }
       }
+      WindowState::Tiling => {
+        if let WindowContainer::TilingWindow(tiling_window) = &window {
+          let expected_frame = try_warn!(tiling_window.to_rect())
+            .apply_delta(
+              &try_warn!(tiling_window.total_border_delta()),
+              None,
+            );
+
+          // Apps can programmatically move their own tiling windows (e.g.
+          // restoring geometry to a screen boundary), which the OS doesn't
+          // report as a drag. Queue a redraw to snap the window back to
+          // its tiling rect if the frame has drifted beyond OS rounding
+          // tolerance.
+          if frames_differ_beyond_tolerance(
+            &frame_position,
+            &expected_frame,
+            FRAME_DEVIATION_TOLERANCE_PX,
+          ) {
+            tracing::info!(
+              "Tiling window moved outside of its tiling rect: {}",
+              tiling_window.as_window_container()?
+            );
+
+            state
+              .pending_sync
+              .queue_container_to_redraw(tiling_window.clone());
+          }
+        }
+      }
       _ => {}
     }
   }
 
   Ok(())
+}
+
+/// Tolerance in pixels for OS-reported frame differences when checking
+/// whether a tiling window has moved outside of its tiling rect.
+const FRAME_DEVIATION_TOLERANCE_PX: i32 = 1;
+
+/// Gets whether two frames differ on any edge by more than the given
+/// tolerance in pixels.
+///
+/// The tolerance accounts for OS rounding when positioning windows.
+fn frames_differ_beyond_tolerance(
+  actual: &Rect,
+  expected: &Rect,
+  tolerance_px: i32,
+) -> bool {
+  (actual.left - expected.left).abs() > tolerance_px
+    || (actual.top - expected.top).abs() > tolerance_px
+    || (actual.right - expected.right).abs() > tolerance_px
+    || (actual.bottom - expected.bottom).abs() > tolerance_px
 }
 
 // TODO: Move to shared location. `handle_window_moved_or_resized_end.rs`
@@ -547,7 +595,7 @@ fn is_in_corner(window_frame: &Rect, monitor_rect: &Rect) -> bool {
 mod tests {
   use wm_platform::Rect;
 
-  use super::is_in_corner;
+  use super::{frames_differ_beyond_tolerance, is_in_corner};
 
   #[test]
   fn matches_corner_positions() {
@@ -566,5 +614,19 @@ mod tests {
     let frame = Rect::from_xy(100, 100, 800, 600);
 
     assert!(!is_in_corner(&frame, &monitor));
+  }
+
+  #[test]
+  fn detects_frame_deviation_beyond_tolerance() {
+    let expected = Rect::from_xy(1602, 63, 1591, 1933);
+    let within_tolerance = Rect::from_xy(1601, 64, 1592, 1932);
+    let shifted_down = Rect::from_xy(1602, 90, 1591, 1933);
+
+    assert!(!frames_differ_beyond_tolerance(
+      &within_tolerance,
+      &expected,
+      1,
+    ));
+    assert!(frames_differ_beyond_tolerance(&shifted_down, &expected, 1,));
   }
 }
