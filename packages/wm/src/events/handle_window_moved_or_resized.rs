@@ -6,8 +6,8 @@ use wm_common::{
 #[cfg(target_os = "windows")]
 use wm_platform::NativeWindowWindowsExt;
 #[cfg(target_os = "macos")]
-use wm_platform::{LengthValue, MouseButton, RectDelta};
-use wm_platform::{NativeWindow, Rect};
+use wm_platform::{LengthValue, MouseButton};
+use wm_platform::{NativeWindow, Rect, RectDelta};
 
 use crate::{
   commands::{
@@ -352,11 +352,10 @@ pub fn handle_window_moved_or_resized(
       }
       WindowState::Tiling => {
         if let WindowContainer::TilingWindow(tiling_window) = &window {
-          let expected_frame = try_warn!(tiling_window.to_rect())
-            .apply_delta(
-              &try_warn!(tiling_window.total_border_delta()),
-              None,
-            );
+          let expected_frame = expected_tiling_frame(
+            &try_warn!(tiling_window.to_rect()),
+            &tiling_window.border_delta(),
+          );
 
           // Apps can programmatically move their own tiling windows (e.g.
           // restoring geometry to a screen boundary), which the OS doesn't
@@ -384,6 +383,20 @@ pub fn handle_window_moved_or_resized(
   }
 
   Ok(())
+}
+
+/// Gets the expected native frame of a tiling window.
+///
+/// The native frame matches the visible frame (`to_rect()` adjusted by
+/// the configured border delta). On Windows, `NativeWindow::frame()`
+/// returns the DWM extended frame bounds, which exclude the invisible
+/// shadow borders included in `total_border_delta`; those shadow borders
+/// only extend the outer window rect passed to `SetWindowPos`.
+fn expected_tiling_frame(
+  tiling_rect: &Rect,
+  border_delta: &RectDelta,
+) -> Rect {
+  tiling_rect.apply_delta(border_delta, None)
 }
 
 /// Tolerance in pixels for OS-reported frame differences when checking
@@ -593,9 +606,11 @@ fn is_in_corner(window_frame: &Rect, monitor_rect: &Rect) -> bool {
 
 #[cfg(test)]
 mod tests {
-  use wm_platform::Rect;
+  use wm_platform::{LengthValue, Rect, RectDelta};
 
-  use super::{frames_differ_beyond_tolerance, is_in_corner};
+  use super::{
+    expected_tiling_frame, frames_differ_beyond_tolerance, is_in_corner,
+  };
 
   #[test]
   fn matches_corner_positions() {
@@ -628,5 +643,41 @@ mod tests {
       1,
     ));
     assert!(frames_differ_beyond_tolerance(&shifted_down, &expected, 1,));
+  }
+
+  #[test]
+  fn expected_tiling_frame_excludes_shadow_borders() {
+    // A tiled Electron window at 150% DPI whose DWM frame is
+    // `(7, 63, 1591, 1933)` has `(9, 0, 9, 9)` invisible shadow borders,
+    // making its outer window rect `(-2, 63, 1609, 1942)`.
+    let tiling_rect = Rect::from_xy(7, 63, 1591, 1933);
+    let shadow_borders = RectDelta::new(
+      LengthValue::from_px(9),
+      LengthValue::from_px(0),
+      LengthValue::from_px(9),
+      LengthValue::from_px(9),
+    );
+    let expected = expected_tiling_frame(&tiling_rect, &RectDelta::zero());
+    let with_shadow = tiling_rect.apply_delta(&shadow_borders, None);
+
+    assert_eq!(expected, tiling_rect);
+    assert_ne!(with_shadow, tiling_rect);
+    assert!(frames_differ_beyond_tolerance(&with_shadow, &expected, 1));
+  }
+
+  #[test]
+  fn expected_tiling_frame_applies_border_delta() {
+    let tiling_rect = Rect::from_xy(100, 100, 800, 600);
+    let border_delta = RectDelta::new(
+      LengthValue::from_px(4),
+      LengthValue::from_px(2),
+      LengthValue::from_px(4),
+      LengthValue::from_px(2),
+    );
+
+    assert_eq!(
+      expected_tiling_frame(&tiling_rect, &border_delta),
+      Rect::from_xy(96, 98, 808, 604)
+    );
   }
 }
