@@ -142,6 +142,13 @@ window_behavior:
   # insertion behavior is used. This is off by default.
   cursor_based_insertion: false
 
+  # Respect the maximum window size that apps declare (e.g. a music
+  # player's mini player that cannot grow past a small size). When a tiled
+  # window's maximum size cannot fit its tile, move it to floating and keep
+  # the bounds chosen by the app; return it to tiling once its maximum size
+  # fits again. Windows only. This is off by default.
+  respect_max_size_constraints: false
+
   # Sets the default options for when a new window is created. This also
   # changes the defaults for when the state change commands, like
   # `set-floating`, are used without any flags.

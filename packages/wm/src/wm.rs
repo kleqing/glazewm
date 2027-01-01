@@ -515,6 +515,13 @@ impl WindowManager {
             &config.value.window_behavior.state_defaults.floating;
           let centered = centered.unwrap_or(floating_defaults.centered);
 
+          // Explicitly setting a window to floating takes over from an
+          // automatic max-size float, so it should no longer return to
+          // tiling on its own.
+          if let Some(floating_window) = window.as_non_tiling_window() {
+            floating_window.set_max_size_floating_required_outer(None);
+          }
+
           let window = update_window_state(
             window.clone(),
             WindowState::Floating(FloatingStateConfig {

@@ -5,7 +5,7 @@ use tracing::warn;
 use windows::{
   core::PWSTR,
   Win32::{
-    Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT},
+    Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT, WPARAM},
     Graphics::Dwm::{
       DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
       DWMWA_CLOAKED, DWMWA_COLOR_NONE, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -25,17 +25,19 @@ use windows::{
         GetForegroundWindow, GetLayeredWindowAttributes, GetShellWindow,
         GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
         GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-        IsZoomed, SendNotifyMessageW, SetForegroundWindow,
-        SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPlacement,
-        SetWindowPos, ShowWindowAsync, WindowFromPoint, GA_ROOT,
-        GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOP,
-        HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
-        LWA_COLORKEY, SET_WINDOW_POS_FLAGS, SWP_ASYNCWINDOWPOS,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOMOVE,
-        SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER,
-        SWP_SHOWWINDOW, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-        SW_SHOWNA, WINDOWPLACEMENT, WINDOW_EX_STYLE, WINDOW_STYLE,
-        WM_CLOSE, WPF_ASYNCWINDOWPLACEMENT, WS_DLGFRAME, WS_EX_LAYERED,
+        IsZoomed, SendMessageTimeoutW, SendNotifyMessageW,
+        SetForegroundWindow, SetLayeredWindowAttributes,
+        SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
+        ShowWindowAsync, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
+        GW_OWNER, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY,
+        MINMAXINFO, SET_WINDOW_POS_FLAGS, SMTO_ABORTIFHUNG,
+        SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOCOPYBITS, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MAXIMIZE,
+        SW_MINIMIZE, SW_RESTORE, SW_SHOWNA, WINDOWPLACEMENT,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_GETMINMAXINFO,
+        WPF_ASYNCWINDOWPLACEMENT, WS_DLGFRAME, WS_EX_LAYERED,
         WS_THICKFRAME,
       },
     },
@@ -360,6 +362,50 @@ impl NativeWindow {
       LengthValue::from_px(border_pos.right - frame_pos.right),
       LengthValue::from_px(border_pos.bottom - frame_pos.bottom),
     ))
+  }
+
+  /// Implements [`NativeWindowWindowsExt::max_track_size`].
+  pub(crate) fn max_track_size(
+    &self,
+  ) -> crate::Result<Option<(i32, i32)>> {
+    const MAX_TRACK_SIZE_TIMEOUT_MS: u32 = 100;
+
+    let mut info = MINMAXINFO::default();
+    let lparam = LPARAM(
+      std::ptr::from_mut(&mut info).cast::<std::ffi::c_void>() as isize,
+    );
+
+    let delivered = unsafe {
+      // SAFETY: `info` is a valid and writable `MINMAXINFO` for the
+      // duration of the call, and `WM_GETMINMAXINFO` expects its `lParam`
+      // to point to a `MINMAXINFO` struct.
+      SendMessageTimeoutW(
+        self.hwnd(),
+        WM_GETMINMAXINFO,
+        WPARAM(0),
+        lparam,
+        SMTO_ABORTIFHUNG,
+        MAX_TRACK_SIZE_TIMEOUT_MS,
+        None,
+      )
+    };
+
+    if delivered.0 == 0 {
+      return Err(crate::Error::WindowMessage(
+        "Timed out querying WM_GETMINMAXINFO.".to_string(),
+      ));
+    }
+
+    let max_width = info.ptMaxTrackSize.x;
+    let max_height = info.ptMaxTrackSize.y;
+
+    // Zero or negative values mean the window did not declare a usable
+    // maximum size.
+    if max_width <= 0 || max_height <= 0 {
+      return Ok(None);
+    }
+
+    Ok(Some((max_width, max_height)))
   }
 
   /// Implements [`NativeWindowWindowsExt::has_owner_window`].

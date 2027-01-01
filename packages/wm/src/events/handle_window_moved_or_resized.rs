@@ -170,6 +170,12 @@ pub fn handle_window_moved_or_resized(
     if is_drag_start {
       tracing::info!("Window started dragging: {window}");
 
+      // A manual drag takes over placement of an auto-floated window, so
+      // it should no longer return to tiling on its own.
+      if let WindowContainer::NonTilingWindow(window) = &window {
+        window.set_max_size_floating_required_outer(None);
+      }
+
       window.set_active_drag(Some(ActiveDrag {
         operation: None,
         is_from_floating: matches!(
@@ -342,6 +348,50 @@ pub fn handle_window_moved_or_resized(
       }
       WindowState::Floating(_) => {
         if let WindowContainer::NonTilingWindow(window) = window {
+          // Return a window that was auto-floated for exceeding its
+          // maximum size to tiling once that constraint no longer blocks
+          // its previous tiling rect.
+          #[cfg(target_os = "windows")]
+          if config.value.window_behavior.respect_max_size_constraints
+            && window.active_drag().is_none()
+          {
+            if let Some(required_outer) =
+              window.max_size_floating_required_outer()
+            {
+              // Bind the query result before matching so the temporary
+              // `Ref` borrow of the window is released before mutating
+              // the window's state.
+              let max_track_size = window.native().max_track_size();
+
+              match max_track_size {
+                Ok(max_size)
+                  if max_track_size_fits(max_size, &required_outer) =>
+                {
+                  tracing::info!(
+                    "Window maximum size can fit its previous tiling rect again; tiling window: {}",
+                    window.as_window_container()?
+                  );
+
+                  update_window_state(
+                    window.clone().into(),
+                    WindowState::Tiling,
+                    state,
+                    config,
+                  )?;
+
+                  return Ok(());
+                }
+                Ok(_) => {}
+                Err(err) => {
+                  tracing::debug!(
+                    "Failed to query maximum window size: {}",
+                    err
+                  );
+                }
+              }
+            }
+          }
+
           update_floating_window_position(
             &window,
             frame_position,
@@ -352,8 +402,9 @@ pub fn handle_window_moved_or_resized(
       }
       WindowState::Tiling => {
         if let WindowContainer::TilingWindow(tiling_window) = &window {
+          let tiling_rect = try_warn!(tiling_window.to_rect());
           let expected_frame = expected_tiling_frame(
-            &try_warn!(tiling_window.to_rect()),
+            &tiling_rect,
             &tiling_window.border_delta(),
           );
 
@@ -361,12 +412,54 @@ pub fn handle_window_moved_or_resized(
           // restoring geometry to a screen boundary), which the OS doesn't
           // report as a drag. Queue a redraw to snap the window back to
           // its tiling rect if the frame has drifted beyond OS rounding
-          // tolerance.
+          // tolerance, unless the app's declared maximum size cannot fit
+          // the tiling rect.
           if frames_differ_beyond_tolerance(
             &frame_position,
             &expected_frame,
             FRAME_DEVIATION_TOLERANCE_PX,
           ) {
+            #[cfg(target_os = "windows")]
+            if config.value.window_behavior.respect_max_size_constraints {
+              let required_outer = tiling_rect.apply_delta(
+                &try_warn!(tiling_window.total_border_delta()),
+                None,
+              );
+
+              // Bind the query result before matching so the temporary
+              // `Ref` borrow of the window is released before mutating
+              // the window's state.
+              let max_track_size = window.native().max_track_size();
+
+              match max_track_size {
+                Ok(max_size)
+                  if !max_track_size_fits(max_size, &required_outer) =>
+                {
+                  tracing::info!(
+                    "Tiling window maximum size cannot fit its tiling rect; floating window: {}",
+                    tiling_window.as_window_container()?
+                  );
+
+                  float_window_for_max_size_constraint(
+                    &window,
+                    &frame_position,
+                    &required_outer,
+                    state,
+                    config,
+                  )?;
+
+                  return Ok(());
+                }
+                Ok(_) => {}
+                Err(err) => {
+                  tracing::debug!(
+                    "Failed to query maximum window size: {}",
+                    err
+                  );
+                }
+              }
+            }
+
             tracing::info!(
               "Tiling window moved outside of its tiling rect: {}",
               tiling_window.as_window_container()?
@@ -402,6 +495,69 @@ fn expected_tiling_frame(
 /// Tolerance in pixels for OS-reported frame differences when checking
 /// whether a tiling window has moved outside of its tiling rect.
 const FRAME_DEVIATION_TOLERANCE_PX: i32 = 1;
+
+/// Gets whether a window's declared maximum outer tracking size can fit
+/// the given outer rect.
+///
+/// `None` represents an unconstrained (or unknown) maximum size, which can
+/// fit any rect.
+#[cfg(target_os = "windows")]
+fn max_track_size_fits(
+  max_track_size: Option<(i32, i32)>,
+  required_outer: &Rect,
+) -> bool {
+  match max_track_size {
+    Some((max_width, max_height)) => {
+      max_width >= required_outer.width()
+        && max_height >= required_outer.height()
+    }
+    None => true,
+  }
+}
+
+/// Moves a tiling window to floating because its maximum tracking size
+/// cannot fit its tiling rect.
+///
+/// Preserves the bounds chosen by the app and remembers the tiling rect
+/// size so the window can return to tiling once its maximum size fits
+/// again.
+#[cfg(target_os = "windows")]
+fn float_window_for_max_size_constraint(
+  window: &WindowContainer,
+  frame_position: &Rect,
+  required_outer: &Rect,
+  state: &mut WmState,
+  config: &UserConfig,
+) -> anyhow::Result<()> {
+  window.set_floating_placement(frame_position.clone());
+  window.set_has_custom_floating_placement(true);
+
+  let target_state = WindowState::Floating(FloatingStateConfig {
+    centered: false,
+    ..config.value.window_behavior.state_defaults.floating.clone()
+  });
+
+  let updated_window =
+    update_window_state(window.clone(), target_state, state, config)?;
+
+  let WindowContainer::NonTilingWindow(floating_window) = updated_window
+  else {
+    return Ok(());
+  };
+
+  floating_window
+    .set_max_size_floating_required_outer(Some(required_outer.clone()));
+
+  // The app already positioned the window to fit its maximum size. Do not
+  // queue a redraw for the newly floating window, since that would move it
+  // back to a stored placement. Sibling tiling windows are still redrawn
+  // to reclaim the freed tile space.
+  state
+    .pending_sync
+    .dequeue_container_from_redraw(floating_window.clone());
+
+  Ok(())
+}
 
 /// Gets whether two frames differ on any edge by more than the given
 /// tolerance in pixels.
@@ -608,6 +764,8 @@ fn is_in_corner(window_frame: &Rect, monitor_rect: &Rect) -> bool {
 mod tests {
   use wm_platform::{LengthValue, Rect, RectDelta};
 
+  #[cfg(target_os = "windows")]
+  use super::max_track_size_fits;
   use super::{
     expected_tiling_frame, frames_differ_beyond_tolerance, is_in_corner,
   };
@@ -679,5 +837,17 @@ mod tests {
       expected_tiling_frame(&tiling_rect, &border_delta),
       Rect::from_xy(96, 98, 808, 604)
     );
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn max_track_size_must_fit_both_dimensions() {
+    let required = Rect::from_xy(0, 0, 3204, 1942);
+
+    assert!(max_track_size_fits(None, &required));
+    assert!(max_track_size_fits(Some((3204, 1942)), &required));
+    assert!(max_track_size_fits(Some((3204, 3000)), &required));
+    assert!(!max_track_size_fits(Some((786, 461)), &required));
+    assert!(!max_track_size_fits(Some((3204, 1941)), &required));
   }
 }

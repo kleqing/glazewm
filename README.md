@@ -380,6 +380,12 @@ window_behavior:
   # workspaces; live auto layout takes precedence. Off by default.
   cursor_based_insertion: false
 
+  # Respect the maximum window size declared by apps. A tiled window whose
+  # maximum size cannot fit its tile is moved to floating with its own
+  # bounds preserved (e.g. a music player's mini player), and returns to
+  # tiling once its maximum size fits again. Windows only. Off by default.
+  respect_max_size_constraints: false
+
   # Sets the default options for when a new window is created. This also
   # changes the defaults for when the state change commands, like
   # `set-floating`, are used without any flags.
@@ -398,6 +404,8 @@ window_behavior:
 ```
 
 `cursor_based_insertion` inserts a new tiled window beside the tiled window under the cursor, with the cursor position choosing the side. It only applies on manual-layout workspaces (live auto layout takes precedence). If the cursor is over a floating window, empty space, or an unmanaged window, the default insertion behavior is used.
+
+`respect_max_size_constraints` (Windows only) makes GlazeWM respect the maximum tracking size that apps declare for their windows. If a tiled window's maximum size cannot fit its tiling rect, GlazeWM moves it to floating while keeping the bounds chosen by the app, and returns it to tiling when its maximum size fits again. This lets compact or mini player windows stay at their intended size instead of being stretched to fill a tile.
 
 ### Config: Auto layout
 

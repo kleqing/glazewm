@@ -178,6 +178,18 @@ pub trait NativeWindowWindowsExt {
   /// This method is only available on Windows.
   fn shadow_borders(&self) -> crate::Result<RectDelta>;
 
+  /// Gets the maximum outer tracking size the window declares through
+  /// `WM_GETMINMAXINFO` as `(width, height)`.
+  ///
+  /// Returns `Ok(None)` if the window does not declare a usable maximum
+  /// size (zero or negative values). Returns an error if the window does
+  /// not respond in time.
+  ///
+  /// # Platform-specific
+  ///
+  /// This method is only available on Windows.
+  fn max_track_size(&self) -> crate::Result<Option<(i32, i32)>>;
+
   /// Whether the window has an owner window.
   ///
   /// # Platform-specific
@@ -345,6 +357,10 @@ impl NativeWindowWindowsExt for NativeWindow {
 
   fn shadow_borders(&self) -> crate::Result<RectDelta> {
     self.inner.shadow_borders()
+  }
+
+  fn max_track_size(&self) -> crate::Result<Option<(i32, i32)>> {
+    self.inner.max_track_size()
   }
 
   fn has_owner_window(&self) -> bool {

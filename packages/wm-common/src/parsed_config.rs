@@ -611,6 +611,10 @@ pub struct WindowBehaviorConfig {
   /// layout.
   pub cursor_based_insertion: bool,
 
+  /// Whether tiled windows that declare a maximum size too small for
+  /// their tiling rect should be moved to floating.
+  pub respect_max_size_constraints: bool,
+
   /// Sets the default options for when a new window is created. This also
   /// changes the defaults for when the state change commands, like
   /// `set_floating`, are used without any flags.
@@ -942,6 +946,11 @@ mod tests {
       InitialTilingDirection::Vertical.resolve(&landscape),
       TilingDirection::Vertical
     );
+  }
+
+  #[test]
+  fn max_size_constraint_setting_is_off_by_default() {
+    assert!(!WindowBehaviorConfig::default().respect_max_size_constraints);
   }
 
   #[test]

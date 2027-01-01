@@ -40,6 +40,9 @@ struct NonTilingWindowInner {
   has_pending_dpi_adjustment: bool,
   floating_placement: Rect,
   has_custom_floating_placement: bool,
+  /// Outer tiling rect size that made this window get moved to floating
+  /// because its declared maximum tracking size could not fit it.
+  max_size_floating_required_outer: Option<Rect>,
   done_window_rules: Vec<WindowRuleConfig>,
   active_drag: Option<ActiveDrag>,
 }
@@ -74,6 +77,7 @@ impl NonTilingWindow {
       has_pending_dpi_adjustment: false,
       floating_placement,
       has_custom_floating_placement,
+      max_size_floating_required_outer: None,
       done_window_rules,
       active_drag,
     };
@@ -90,6 +94,21 @@ impl NonTilingWindow {
     insertion_target: Option<InsertionTarget>,
   ) {
     self.0.borrow_mut().insertion_target = insertion_target;
+  }
+
+  /// Gets the outer tiling rect size that caused the window to be moved
+  /// to floating due to its declared maximum tracking size.
+  pub fn max_size_floating_required_outer(&self) -> Option<Rect> {
+    self.0.borrow().max_size_floating_required_outer.clone()
+  }
+
+  /// Sets the outer tiling rect size that caused the window to be moved
+  /// to floating due to its declared maximum tracking size.
+  pub fn set_max_size_floating_required_outer(
+    &self,
+    required_outer: Option<Rect>,
+  ) {
+    self.0.borrow_mut().max_size_floating_required_outer = required_outer;
   }
 
   pub fn to_tiling(&self, gaps_config: GapsConfig) -> TilingWindow {
