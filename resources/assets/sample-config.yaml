@@ -149,6 +149,10 @@ window_behavior:
   # fits again. Windows only. This is off by default.
   respect_max_size_constraints: false
 
+  # Auto-floated compact players follow workspace switches on the same
+  # monitor: 'when_on_top', 'always', or 'never'. Requires the option above.
+  max_size_floating_follow_workspace: when_on_top
+
   # Sets the default options for when a new window is created. This also
   # changes the defaults for when the state change commands, like
   # `set-floating`, are used without any flags.

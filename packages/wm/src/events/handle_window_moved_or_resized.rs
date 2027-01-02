@@ -83,6 +83,21 @@ pub fn handle_window_moved_or_resized(
       && old_is_maximized == is_maximized
       && !is_interactive_start
     {
+      // A duplicate event can still be the first event after an app
+      // changed its maximum size constraint without changing its frame.
+      #[cfg(target_os = "windows")]
+      if matches!(window.state(), WindowState::Floating(_)) {
+        if let WindowContainer::NonTilingWindow(non_tiling_window) =
+          &window
+        {
+          try_return_auto_floated_window_to_tiling(
+            non_tiling_window,
+            state,
+            config,
+          )?;
+        }
+      }
+
       return Ok(());
     }
 
@@ -170,11 +185,8 @@ pub fn handle_window_moved_or_resized(
     if is_drag_start {
       tracing::info!("Window started dragging: {window}");
 
-      // A manual drag takes over placement of an auto-floated window, so
-      // it should no longer return to tiling on its own.
-      if let WindowContainer::NonTilingWindow(window) = &window {
-        window.set_max_size_floating_required_outer(None);
-      }
+      // Moving a compact player only changes its floating placement. Keep
+      // its tiling history until an explicit `set-floating` takes over.
 
       window.set_active_drag(Some(ActiveDrag {
         operation: None,
@@ -352,44 +364,10 @@ pub fn handle_window_moved_or_resized(
           // maximum size to tiling once that constraint no longer blocks
           // its previous tiling rect.
           #[cfg(target_os = "windows")]
-          if config.value.window_behavior.respect_max_size_constraints
-            && window.active_drag().is_none()
-          {
-            if let Some(required_outer) =
-              window.max_size_floating_required_outer()
-            {
-              // Bind the query result before matching so the temporary
-              // `Ref` borrow of the window is released before mutating
-              // the window's state.
-              let max_track_size = window.native().max_track_size();
-
-              match max_track_size {
-                Ok(max_size)
-                  if max_track_size_fits(max_size, &required_outer) =>
-                {
-                  tracing::info!(
-                    "Window maximum size can fit its previous tiling rect again; tiling window: {}",
-                    window.as_window_container()?
-                  );
-
-                  update_window_state(
-                    window.clone().into(),
-                    WindowState::Tiling,
-                    state,
-                    config,
-                  )?;
-
-                  return Ok(());
-                }
-                Ok(_) => {}
-                Err(err) => {
-                  tracing::debug!(
-                    "Failed to query maximum window size: {}",
-                    err
-                  );
-                }
-              }
-            }
+          if try_return_auto_floated_window_to_tiling(
+            &window, state, config,
+          )? {
+            return Ok(());
           }
 
           update_floating_window_position(
@@ -512,6 +490,65 @@ fn max_track_size_fits(
         && max_height >= required_outer.height()
     }
     None => true,
+  }
+}
+
+/// Returns a floating window that was auto-floated for a maximum size
+/// constraint to tiling if its declared maximum size can fit its previous
+/// tiling rect again.
+///
+/// Returns `false` if the window is not eligible or the constraint still
+/// does not fit.
+#[cfg(target_os = "windows")]
+pub fn try_return_auto_floated_window_to_tiling(
+  window: &NonTilingWindow,
+  state: &mut WmState,
+  config: &UserConfig,
+) -> anyhow::Result<bool> {
+  if state.is_paused
+    || !config.value.window_behavior.respect_max_size_constraints
+    || !matches!(window.state(), WindowState::Floating(_))
+    || window.active_drag().is_some()
+  {
+    return Ok(false);
+  }
+
+  let Some(required_outer) = window.max_size_floating_required_outer()
+  else {
+    return Ok(false);
+  };
+
+  // Native state can change before its event reaches the WM. Never let a
+  // timer tick restore a window while it is minimizing or maximizing.
+  if window.native().is_minimized()? || window.native().is_maximized()? {
+    return Ok(false);
+  }
+
+  // Bind the query result before matching so the temporary `Ref` borrow
+  // of the window is released before mutating the window's state.
+  let max_track_size = window.native().max_track_size();
+
+  match max_track_size {
+    Ok(max_size) if max_track_size_fits(max_size, &required_outer) => {
+      tracing::info!(
+        "Window maximum size can fit its previous tiling rect again; tiling window: {}",
+        window.as_window_container()?
+      );
+
+      update_window_state(
+        window.clone().into(),
+        WindowState::Tiling,
+        state,
+        config,
+      )?;
+
+      Ok(true)
+    }
+    Ok(_) => Ok(false),
+    Err(err) => {
+      tracing::debug!("Failed to query maximum window size: {}", err);
+      Ok(false)
+    }
   }
 }
 
@@ -849,5 +886,143 @@ mod tests {
     assert!(max_track_size_fits(Some((3204, 3000)), &required));
     assert!(!max_track_size_fits(Some((786, 461)), &required));
     assert!(!max_track_size_fits(Some((3204, 1941)), &required));
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn auto_float_returns_after_late_constraint_change_without_resize() {
+    use crate::{
+      models::{TilingWindow, Workspace},
+      test_utils::max_size::{Fixture, HiddenPlayer},
+      traits::CommonGetters,
+    };
+    let player = HiddenPlayer::new();
+    let tiled = TilingWindow::mock().native(player.native()).call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![tiled.clone().into()])
+      .call();
+    let mut fixture = Fixture::new(vec![workspace.clone()]);
+    let required = Rect::from_xy(0, 0, 1200, 800);
+    super::float_window_for_max_size_constraint(
+      &tiled.clone().into(),
+      &Rect::from_xy(100, 100, 500, 300),
+      &required,
+      &mut fixture.state,
+      &fixture.config,
+    )
+    .unwrap();
+    let floating = fixture.state.windows()[0]
+      .as_non_tiling_window()
+      .unwrap()
+      .clone();
+    // More attempts than the previous 15-tick retry budget; no move/resize
+    // event is delivered after the app eventually changes its constraint.
+    for _ in 0..20 {
+      assert!(!super::try_return_auto_floated_window_to_tiling(
+        &floating,
+        &mut fixture.state,
+        &fixture.config,
+      )
+      .unwrap());
+    }
+    player.set_maximum(10000, 5000);
+    assert!(super::try_return_auto_floated_window_to_tiling(
+      &floating,
+      &mut fixture.state,
+      &fixture.config,
+    )
+    .unwrap());
+    let restored = fixture.state.windows()[0].clone();
+    assert!(restored.is_tiling_window());
+    assert_eq!(restored.id(), tiled.id());
+    assert_eq!(restored.workspace().unwrap().id(), workspace.id());
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn auto_return_waits_for_drag_and_preserves_minimized_fullscreen_history(
+  ) {
+    use wm_common::{
+      ActiveDrag, FloatingStateConfig, FullscreenStateConfig, WindowState,
+    };
+
+    use crate::{
+      commands::window::update_window_state,
+      models::{NonTilingWindow, Workspace},
+      test_utils::max_size::{Fixture, HiddenPlayer},
+      traits::WindowGetters,
+    };
+    let player = HiddenPlayer::new();
+    player.set_maximum(10000, 5000);
+    let floating = NonTilingWindow::mock().native(player.native()).call();
+    let required = Rect::from_xy(0, 0, 1200, 800);
+    floating.set_max_size_floating_required_outer(Some(required.clone()));
+    let workspace = Workspace::mock()
+      .non_tiling_windows(vec![floating.clone()])
+      .call();
+    let mut fixture = Fixture::new(vec![workspace]);
+    let try_return = |fixture: &mut Fixture| {
+      super::try_return_auto_floated_window_to_tiling(
+        &floating,
+        &mut fixture.state,
+        &fixture.config,
+      )
+      .unwrap()
+    };
+    floating.set_active_drag(Some(ActiveDrag {
+      operation: None,
+      is_from_floating: true,
+      initial_position: Rect::from_xy(100, 100, 500, 300),
+    }));
+    assert!(!try_return(&mut fixture));
+    floating.set_active_drag(None);
+    for state in [
+      WindowState::Minimized,
+      WindowState::Fullscreen(FullscreenStateConfig::default()),
+    ] {
+      floating.update_native_properties(|properties| {
+        properties.is_minimized = state == WindowState::Minimized;
+      });
+      update_window_state(
+        floating.clone().into(),
+        state,
+        &mut fixture.state,
+        &fixture.config,
+      )
+      .unwrap();
+      assert!(!try_return(&mut fixture));
+      assert_eq!(
+        floating.max_size_floating_required_outer(),
+        Some(required.clone())
+      );
+      floating.update_native_properties(|properties| {
+        properties.is_minimized = false;
+      });
+      update_window_state(
+        floating.clone().into(),
+        WindowState::Floating(FloatingStateConfig::default()),
+        &mut fixture.state,
+        &fixture.config,
+      )
+      .unwrap();
+    }
+    fixture.state.is_paused = true;
+    assert!(!try_return(&mut fixture));
+    fixture.state.is_paused = false;
+    fixture
+      .config
+      .value
+      .window_behavior
+      .respect_max_size_constraints = false;
+    assert!(!try_return(&mut fixture));
+    fixture
+      .config
+      .value
+      .window_behavior
+      .respect_max_size_constraints = true;
+    floating.set_max_size_floating_required_outer(None);
+    assert!(!try_return(&mut fixture));
+    floating.set_max_size_floating_required_outer(Some(required));
+    assert!(try_return(&mut fixture));
   }
 }

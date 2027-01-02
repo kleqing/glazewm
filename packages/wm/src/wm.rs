@@ -49,6 +49,11 @@ use crate::{
   user_config::UserConfig,
   wm_state::WmState,
 };
+#[cfg(target_os = "windows")]
+use crate::{
+  events::try_return_auto_floated_window_to_tiling,
+  models::WindowContainer,
+};
 
 pub struct WindowManager {
   pub event_rx: mpsc::UnboundedReceiver<WmEvent>,
@@ -149,6 +154,58 @@ impl WindowManager {
     }
 
     Ok(())
+  }
+
+  /// Rechecks floating windows that were
+  /// auto-floated because of a maximum size constraint.
+  ///
+  /// Windows-only.
+  pub fn process_max_size_recheck(
+    &mut self,
+    config: &UserConfig,
+  ) -> anyhow::Result<()> {
+    #[cfg(not(target_os = "windows"))]
+    {
+      let _ = config;
+      return Ok(());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+      let state = &mut self.state;
+
+      if state.is_paused {
+        return Ok(());
+      }
+
+      if !config.value.window_behavior.respect_max_size_constraints {
+        return Ok(());
+      }
+
+      let mut has_auto_floated_windows = false;
+      for window in state.windows() {
+        let WindowContainer::NonTilingWindow(window) = window else {
+          continue;
+        };
+
+        if window.max_size_floating_required_outer().is_none() {
+          continue;
+        }
+
+        has_auto_floated_windows = true;
+        if let Err(err) =
+          try_return_auto_floated_window_to_tiling(&window, state, config)
+        {
+          tracing::debug!("Failed to recheck auto-floated window: {err}");
+        }
+      }
+
+      if has_auto_floated_windows || state.pending_sync.has_changes() {
+        platform_sync(state, config)?;
+      }
+
+      Ok(())
+    }
   }
 
   pub fn process_commands(

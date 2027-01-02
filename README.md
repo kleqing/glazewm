@@ -385,6 +385,7 @@ window_behavior:
   # bounds preserved (e.g. a music player's mini player), and returns to
   # tiling once its maximum size fits again. Windows only. Off by default.
   respect_max_size_constraints: false
+  max_size_floating_follow_workspace: when_on_top
 
   # Sets the default options for when a new window is created. This also
   # changes the defaults for when the state change commands, like
@@ -406,6 +407,14 @@ window_behavior:
 `cursor_based_insertion` inserts a new tiled window beside the tiled window under the cursor, with the cursor position choosing the side. It only applies on manual-layout workspaces (live auto layout takes precedence). If the cursor is over a floating window, empty space, or an unmanaged window, the default insertion behavior is used.
 
 `respect_max_size_constraints` (Windows only) makes GlazeWM respect the maximum tracking size that apps declare for their windows. If a tiled window's maximum size cannot fit its tiling rect, GlazeWM moves it to floating while keeping the bounds chosen by the app, and returns it to tiling when its maximum size fits again. This lets compact or mini player windows stay at their intended size instead of being stretched to fill a tile.
+
+GlazeWM rechecks auto-floated windows every 250ms, including when the app changes its constraints without sending another move/resize event. Moving or resizing the compact player keeps its tiling history; an explicit `set-floating` command takes over and cancels automatic return. Windows that were already floating are unaffected. Minimized and fullscreen windows retain their history and are rechecked after returning to floating.
+
+`max_size_floating_follow_workspace` (Windows only, requires `respect_max_size_constraints`) controls whether these auto-floated windows move to the displayed workspace on the same monitor. `when_on_top` (default) follows only while always-on-top is enabled by the app or GlazeWM; `always` follows regardless; `never` keeps the player on its current workspace. Following preserves placement and the focused window. Returning to normal inserts the player into its current workspace. GlazeWM preserves app-enabled always-on-top for these players during redraws.
+
+**Media player limitations:** Some media players may briefly show blank or solid-colored areas, retain the mini player's content size, or appear to stutter while returning to a normal window, even when the correct tiling or floating state is restored. Restoring window state does not guarantee a smooth visual transition.
+
+In local testing, Windows Media Player showed a blue region for approximately 1–2 seconds while the outer window had already expanded and its content still occupied the previous compact area. This also occurred with GlazeWM paused; the user reported that disabling Windows Battery Saver did not resolve it either. The cause of the content-rendering delay has not been isolated between the app and Windows. Other media players may behave differently.
 
 ### Config: Auto layout
 

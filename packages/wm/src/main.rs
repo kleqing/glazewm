@@ -218,6 +218,15 @@ async fn start_wm(
   cleanup_interval
     .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
+  // Create an interval for periodically rechecking windows that were
+  // auto-floated because of a maximum size constraint.
+  #[cfg(target_os = "windows")]
+  let mut max_size_recheck_interval =
+    tokio::time::interval(Duration::from_millis(250));
+  #[cfg(target_os = "windows")]
+  max_size_recheck_interval
+    .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
   loop {
     let res = tokio::select! {
       _ = signal::ctrl_c() => {
@@ -289,6 +298,12 @@ async fn start_wm(
           wm.state.cleanup_invalid_windows()
         }
       },
+      () = async {
+        #[cfg(target_os = "windows")]
+        max_size_recheck_interval.tick().await;
+        #[cfg(not(target_os = "windows"))]
+        std::future::pending::<()>().await;
+      } => wm.process_max_size_recheck(&config),
       Some((
         message,
         response_tx,

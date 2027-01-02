@@ -615,10 +615,37 @@ pub struct WindowBehaviorConfig {
   /// their tiling rect should be moved to floating.
   pub respect_max_size_constraints: bool,
 
+  /// When auto-floated windows follow workspace switches on their
+  /// monitor.
+  pub max_size_floating_follow_workspace: MaxSizeFloatingFollowWorkspace,
+
   /// Sets the default options for when a new window is created. This also
   /// changes the defaults for when the state change commands, like
   /// `set_floating`, are used without any flags.
   pub state_defaults: WindowStateDefaultsConfig,
+}
+
+#[derive(
+  Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MaxSizeFloatingFollowWorkspace {
+  Never,
+  Always,
+  #[default]
+  WhenOnTop,
+}
+
+impl MaxSizeFloatingFollowWorkspace {
+  /// Gets whether a compact player should follow a workspace switch.
+  #[must_use]
+  pub fn should_follow(self, shown_on_top: bool) -> bool {
+    match self {
+      Self::Never => false,
+      Self::Always => true,
+      Self::WhenOnTop => shown_on_top,
+    }
+  }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -951,6 +978,39 @@ mod tests {
   #[test]
   fn max_size_constraint_setting_is_off_by_default() {
     assert!(!WindowBehaviorConfig::default().respect_max_size_constraints);
+  }
+
+  #[test]
+  fn max_size_floating_workspace_policy_parses_and_defaults() {
+    let defaults: WindowBehaviorConfig =
+      serde_yaml::from_str("{}").unwrap();
+    assert_eq!(
+      defaults.max_size_floating_follow_workspace,
+      MaxSizeFloatingFollowWorkspace::WhenOnTop
+    );
+    for (name, on_top, expected) in [
+      ("never", false, false),
+      ("never", true, false),
+      ("always", false, true),
+      ("always", true, true),
+      ("when_on_top", false, false),
+      ("when_on_top", true, true),
+    ] {
+      let config: WindowBehaviorConfig = serde_yaml::from_str(&format!(
+        "respect_max_size_constraints: true\nmax_size_floating_follow_workspace: {name}"
+      )).unwrap();
+      assert!(config.respect_max_size_constraints);
+      assert_eq!(
+        config
+          .max_size_floating_follow_workspace
+          .should_follow(on_top),
+        expected
+      );
+    }
+    assert!(serde_yaml::from_str::<WindowBehaviorConfig>(
+      "max_size_floating_follow_workspace: invalid"
+    )
+    .is_err());
   }
 
   #[test]

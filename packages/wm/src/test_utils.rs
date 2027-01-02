@@ -3,6 +3,9 @@
 //! This module provides default values and helper functions used by the
 //! mock builders in the model modules.
 
+#[cfg(target_os = "windows")]
+pub mod max_size;
+
 use bon::bon;
 use wm_common::{
   FloatingStateConfig, GapsConfig, TilingDirection, WindowState,

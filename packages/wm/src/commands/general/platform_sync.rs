@@ -6,9 +6,9 @@ use wm_common::{
   WindowState, WmEvent,
 };
 #[cfg(target_os = "windows")]
-use wm_platform::NativeWindowWindowsExt;
-#[cfg(target_os = "windows")]
 use wm_platform::{CornerStyle, OpacityValue};
+#[cfg(target_os = "windows")]
+use wm_platform::{NativeWindowWindowsExt, WS_EX_TOPMOST};
 use wm_platform::{Rect, WindowZOrder};
 
 use crate::{
@@ -34,6 +34,11 @@ pub fn platform_sync(
 
   let focused_container =
     state.focused_container().context("No focused container.")?;
+
+  // Capture focus before adding a following player to an empty workspace;
+  // otherwise the new child would become the native focus target.
+  #[cfg(target_os = "windows")]
+  sync_max_size_floating_workspaces(state, config)?;
 
   if state.pending_sync.needs_focus_update() {
     sync_focus(&focused_container, state)?;
@@ -86,6 +91,81 @@ pub fn platform_sync(
   state.pending_sync.clear();
 
   Ok(())
+}
+
+/// Carries compact players to the displayed workspace on their own
+/// monitor. Run before redraws so the old workspace never hides a
+/// following player.
+#[cfg(target_os = "windows")]
+fn sync_max_size_floating_workspaces(
+  state: &mut WmState,
+  config: &UserConfig,
+) -> anyhow::Result<()> {
+  if state.is_paused
+    || !config.value.window_behavior.respect_max_size_constraints
+  {
+    return Ok(());
+  }
+
+  let focused = state.focused_container();
+  for window in state.windows() {
+    let Some(floating) = window.as_non_tiling_window() else {
+      continue;
+    };
+    if floating.max_size_floating_required_outer().is_none()
+      || floating.active_drag().is_some()
+      || !matches!(floating.state(), WindowState::Floating(_))
+    {
+      continue;
+    }
+
+    let policy = config
+      .value
+      .window_behavior
+      .max_size_floating_follow_workspace;
+    if !policy.should_follow(auto_floated_window_is_on_top(&window)) {
+      continue;
+    }
+
+    let workspace = window.workspace().context("No workspace.")?;
+    let target = window
+      .monitor()
+      .and_then(|monitor| monitor.displayed_workspace())
+      .context("No displayed workspace.")?;
+    if workspace.id() == target.id() {
+      continue;
+    }
+
+    // A previous insertion target belongs to the old workspace. Returning
+    // to tiling should insert into the workspace the player now belongs
+    // to.
+    floating.set_insertion_target(None);
+    crate::commands::container::move_container_within_tree(
+      &window.clone().into(),
+      &target.clone().into(),
+      target.child_count(),
+      state,
+    )?;
+    if let Some(focused) = &focused {
+      crate::commands::container::set_focused_descendant(focused, None);
+    }
+    state
+      .pending_sync
+      .queue_container_to_redraw(window)
+      .queue_workspace_to_reorder(workspace)
+      .queue_workspace_to_reorder(target);
+  }
+  Ok(())
+}
+
+#[cfg(target_os = "windows")]
+/// Gets whether an auto-floated player is pinned by the app or WM.
+fn auto_floated_window_is_on_top(window: &WindowContainer) -> bool {
+  window.as_non_tiling_window().is_some_and(|floating| {
+    floating.max_size_floating_required_outer().is_some()
+      && matches!(floating.state(), WindowState::Floating(ref state)
+        if state.shown_on_top || floating.native().has_window_style_ex(WS_EX_TOPMOST))
+  })
 }
 
 fn sync_focus(
@@ -236,6 +316,12 @@ fn redraw_containers(
 
     // Whether the window should be shown above all other windows.
     let z_order = match window.state() {
+      #[cfg(target_os = "windows")]
+      WindowState::Floating(_)
+        if auto_floated_window_is_on_top(window) =>
+      {
+        WindowZOrder::TopMost
+      }
       WindowState::Floating(config) if config.shown_on_top => {
         WindowZOrder::TopMost
       }
@@ -638,4 +724,277 @@ fn apply_transparency_effect(
   };
 
   _ = window.native().set_transparency(transparency);
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod max_size_tests {
+  use wm_common::{
+    FloatingStateConfig, MaxSizeFloatingFollowWorkspace, WindowState,
+  };
+  use wm_platform::Rect;
+
+  use crate::{
+    commands::{
+      container::{attach_container, set_focused_descendant},
+      window::update_window_state,
+    },
+    models::{
+      InsertionTarget, Monitor, NonTilingWindow, TilingWindow, Workspace,
+    },
+    test_utils::max_size::{Fixture, HiddenPlayer},
+    traits::{CommonGetters, WindowGetters},
+  };
+
+  #[test]
+  fn following_player_preserves_focus_placement_and_monitor() {
+    let player = HiddenPlayer::new();
+    let floating = NonTilingWindow::mock()
+      .native(player.native())
+      .state(WindowState::Floating(FloatingStateConfig {
+        centered: false,
+        shown_on_top: true,
+      }))
+      .call();
+    floating.set_max_size_floating_required_outer(Some(Rect::from_xy(
+      0, 0, 1200, 800,
+    )));
+    let placement = floating.floating_placement();
+    let source = Workspace::mock()
+      .name("1".into())
+      .non_tiling_windows(vec![floating.clone()])
+      .call();
+    let tiled = TilingWindow::mock().call();
+    let target = Workspace::mock()
+      .name("2".into())
+      .tiling_containers(vec![tiled.clone().into()])
+      .call();
+    floating.set_insertion_target(Some(InsertionTarget {
+      target_parent: source.clone().into(),
+      target_index: 0,
+      prev_tiling_size: 1.0,
+      prev_sibling_count: 0,
+    }));
+    let mut fixture = Fixture::new(vec![source.clone(), target.clone()]);
+    let other_workspace = Workspace::mock().name("3".into()).call();
+    let other_monitor = Monitor::mock()
+      .workspaces(vec![other_workspace.clone()])
+      .call();
+    attach_container(
+      &other_monitor.into(),
+      &fixture.state.root_container.clone().into(),
+      None,
+    )
+    .unwrap();
+    set_focused_descendant(&tiled.clone().into(), None);
+    super::sync_max_size_floating_workspaces(
+      &mut fixture.state,
+      &fixture.config,
+    )
+    .unwrap();
+    assert_eq!(floating.workspace().unwrap().id(), target.id());
+    assert_eq!(floating.floating_placement(), placement);
+    assert!(floating.insertion_target().is_none());
+    assert_eq!(
+      fixture.state.focused_container().unwrap().id(),
+      tiled.id()
+    );
+    // Focusing another monitor must not move this player off its monitor.
+    set_focused_descendant(&other_workspace.into(), None);
+    super::sync_max_size_floating_workspaces(
+      &mut fixture.state,
+      &fixture.config,
+    )
+    .unwrap();
+    assert_eq!(floating.workspace().unwrap().id(), target.id());
+    player.set_maximum(10000, 5000);
+    crate::events::try_return_auto_floated_window_to_tiling(
+      &floating,
+      &mut fixture.state,
+      &fixture.config,
+    )
+    .unwrap();
+    let restored = fixture
+      .state
+      .windows()
+      .into_iter()
+      .find(|window| window.id() == floating.id())
+      .unwrap();
+    assert!(restored.is_tiling_window());
+    assert_eq!(restored.workspace().unwrap().id(), target.id());
+  }
+
+  #[test]
+  fn workspace_policy_flag_and_marker_control_following() {
+    for (policy, on_top, enabled, marked, follows) in [
+      (
+        MaxSizeFloatingFollowWorkspace::Never,
+        true,
+        true,
+        true,
+        false,
+      ),
+      (
+        MaxSizeFloatingFollowWorkspace::Always,
+        false,
+        true,
+        true,
+        true,
+      ),
+      (
+        MaxSizeFloatingFollowWorkspace::WhenOnTop,
+        false,
+        true,
+        true,
+        false,
+      ),
+      (
+        MaxSizeFloatingFollowWorkspace::WhenOnTop,
+        true,
+        true,
+        true,
+        true,
+      ),
+      (
+        MaxSizeFloatingFollowWorkspace::Always,
+        true,
+        false,
+        true,
+        false,
+      ),
+      (
+        MaxSizeFloatingFollowWorkspace::Always,
+        true,
+        true,
+        false,
+        false,
+      ),
+    ] {
+      let player = HiddenPlayer::new();
+      let floating = NonTilingWindow::mock()
+        .native(player.native())
+        .state(WindowState::Floating(FloatingStateConfig {
+          centered: false,
+          shown_on_top: on_top,
+        }))
+        .call();
+      if marked {
+        floating.set_max_size_floating_required_outer(Some(
+          Rect::from_xy(0, 0, 1200, 800),
+        ));
+      }
+      let source = Workspace::mock()
+        .name("1".into())
+        .non_tiling_windows(vec![floating.clone()])
+        .call();
+      let focused_window = TilingWindow::mock().call();
+      let target = Workspace::mock()
+        .name("2".into())
+        .tiling_containers(vec![focused_window.clone().into()])
+        .call();
+      let mut fixture = Fixture::new(vec![source.clone(), target.clone()]);
+      fixture
+        .config
+        .value
+        .window_behavior
+        .respect_max_size_constraints = enabled;
+      fixture
+        .config
+        .value
+        .window_behavior
+        .max_size_floating_follow_workspace = policy;
+      set_focused_descendant(&target.clone().into(), None);
+      super::sync_max_size_floating_workspaces(
+        &mut fixture.state,
+        &fixture.config,
+      )
+      .unwrap();
+      assert_eq!(
+        floating.workspace().unwrap().id(),
+        if follows { target.id() } else { source.id() }
+      );
+      assert_eq!(
+        fixture.state.focused_container().unwrap().id(),
+        focused_window.id()
+      );
+    }
+  }
+
+  #[test]
+  fn old_insertion_target_cannot_pull_window_into_another_displayed_workspace(
+  ) {
+    let floating = NonTilingWindow::mock().call();
+    let current = Workspace::mock()
+      .name("1".into())
+      .non_tiling_windows(vec![floating.clone()])
+      .call();
+    let old = Workspace::mock().name("2".into()).call();
+    let mut fixture = Fixture::new(vec![current.clone()]);
+    let other_monitor =
+      Monitor::mock().workspaces(vec![old.clone()]).call();
+    attach_container(
+      &other_monitor.into(),
+      &fixture.state.root_container.clone().into(),
+      None,
+    )
+    .unwrap();
+    floating.set_insertion_target(Some(InsertionTarget {
+      target_parent: old.clone().into(),
+      target_index: 0,
+      prev_tiling_size: 1.0,
+      prev_sibling_count: 0,
+    }));
+    assert!(old.is_displayed());
+    let restored = update_window_state(
+      floating.into(),
+      WindowState::Tiling,
+      &mut fixture.state,
+      &fixture.config,
+    )
+    .unwrap();
+    assert_eq!(restored.workspace().unwrap().id(), current.id());
+  }
+
+  #[test]
+  fn app_enabled_always_on_top_is_recognized_without_wm_setting() {
+    use windows::Win32::UI::WindowsAndMessaging as win;
+    let player = HiddenPlayer::new();
+    let floating = NonTilingWindow::mock().native(player.native()).call();
+    floating.set_max_size_floating_required_outer(Some(Rect::from_xy(
+      0, 0, 1200, 800,
+    )));
+    assert!(!super::auto_floated_window_is_on_top(
+      &floating.clone().into()
+    ));
+    // SAFETY: The test owns this live hidden window, and the flags change
+    // only its z-order without activating or displaying it.
+    unsafe {
+      win::SetWindowPos(
+        windows::Win32::Foundation::HWND(player.native().id().0),
+        win::HWND_TOPMOST,
+        0,
+        0,
+        0,
+        0,
+        win::SWP_NOMOVE | win::SWP_NOSIZE | win::SWP_NOACTIVATE,
+      )
+      .unwrap();
+    }
+    assert!(super::auto_floated_window_is_on_top(
+      &floating.clone().into()
+    ));
+    // SAFETY: The same owned window is still live; only z-order changes.
+    unsafe {
+      win::SetWindowPos(
+        windows::Win32::Foundation::HWND(player.native().id().0),
+        win::HWND_NOTOPMOST,
+        0,
+        0,
+        0,
+        0,
+        win::SWP_NOMOVE | win::SWP_NOSIZE | win::SWP_NOACTIVATE,
+      )
+      .unwrap();
+    }
+    assert!(!super::auto_floated_window_is_on_top(&floating.into()));
+  }
 }
